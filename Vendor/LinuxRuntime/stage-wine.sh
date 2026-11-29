@@ -119,4 +119,41 @@ lfanew=$(od -An -t u4 -j 60 -N 4 "$ZLIB_DLL" | tr -d ' ')
 install -m 0644 "$ZLIB_DLL" "$ZLIB_OUT"
 printf 'Wine builtin DLL\0' | dd of="$ZLIB_OUT" bs=1 seek=64 conv=notrunc status=none
 
+# ---- the 32-bit half (WoW64) ------------------------------------------------
+# Wine 10's 64-bit loader runs a 32-bit program itself, in its "wow64 mode":
+# no i386 Linux libraries, no 32-bit wineserver -- only the i386 PE modules,
+# which it looks for in the i386-windows directory beside x86_64-windows
+# (Debian's amd64 libwine ships that directory empty; the modules are in the
+# i386 package). wineboot copies them into C:\windows\syswow64. Only the PE
+# tree is taken from the i386 package: i386-unix would need a whole i386
+# Linux userland.
+if [ -n "${WINE32_LOCK:-}" ] && [ -r "$WINE32_LOCK" ]; then
+	W32="$W/i386"
+	mkdir -p "$W32"
+	while IFS=$'\t' read -r pkg ver url sha; do
+		case "$pkg" in ''|\#*) continue ;; esac
+		deb="$CACHE_DIR/${url##*/}"
+		[ -s "$deb" ] || die "missing $deb for $pkg (make -C Vendor/LinuxRuntime winedata fetches it)"
+		( cd "$W32" && ar x "$deb" && { tar -xf data.tar.xz 2>/dev/null || tar --zstd -xf data.tar.zst; } ) ||
+			die "cannot extract $deb"
+	done < "$WINE32_LOCK"
+	SRC32="$W32/usr/lib/i386-linux-gnu/wine/i386-windows"
+	[ -f "$SRC32/ntdll.dll" ] || die "the i386 package has no i386-windows/ntdll.dll"
+	DST32="$STAGE_DIR/usr/lib/x86_64-linux-gnu/wine/i386-windows"
+	rm -rf "$DST32"
+	mkdir -p "$DST32"
+	cp -R "$SRC32/." "$DST32/"
+	# zlib1.dll again, the i686 build, signed the same way (user32 imports it)
+	ZLIB32="$EX/libz-mingw-w64/usr/i686-w64-mingw32/lib/zlib1.dll"
+	[ -f "$ZLIB32" ] || die "libz-mingw-w64 has no i686 zlib1.dll"
+	lfanew=$(od -An -t u4 -j 60 -N 4 "$ZLIB32" | tr -d ' ')
+	[ "$lfanew" -ge 96 ] || die "i686 zlib1.dll: PE header at $lfanew leaves no DOS stub to sign"
+	install -m 0644 "$ZLIB32" "$DST32/zlib1.dll"
+	printf 'Wine builtin DLL\0' | dd of="$DST32/zlib1.dll" bs=1 seek=64 conv=notrunc status=none
+	# (the copyright is libwine's, already collected from the amd64 package)
+	log "staged $(ls "$DST32" | wc -l | tr -d ' ') i386 PE modules (WoW64) under $DST32"
+else
+	log "no WINE32_LOCK: 32-bit Windows programs (WoW64) will not run"
+fi
+
 log "staged x86_64 Wine runtime under $STAGE_DIR"

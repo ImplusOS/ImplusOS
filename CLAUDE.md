@@ -259,8 +259,8 @@ once to produce the EFI binaries).
 
 | Macro | Default | Notes |
 |---|---|---|
-| `OS_CONFIG_PROCESS_MAX_COUNT` | 512 | tasks (every thread takes a slot), range 1–1024 |
-| `OS_CONFIG_FILE_MAX_FD` | 2048 | system-wide (global) fd table, range 4–4096. 512–1023 is skipped (inet 512–767, AF_UNIX 768–1023); numbers ≥1024 go only to Linux-ABI processes, which see per-process numbers (`Compat/Linux/Linux_FdTable.c`) |
+| `OS_CONFIG_PROCESS_MAX_COUNT` | 1024 | tasks (every thread takes a slot), range 1–1024 |
+| `OS_CONFIG_FILE_MAX_FD` | 2048 | system-wide (global) fd table, range 4–4096. 512–1023 is skipped (inet 512–767, AF_UNIX 768–1023); numbers ≥1024 go only to Linux-ABI processes, which see per-process numbers (`Compat/Linux/Linux_FdTable.c`). AF_UNIX has 768 more endpoints at 0x8000+ for Linux-ABI processes (`UNIX_SOCK_MAX` 1024, `IPC/UnixSocket.h`), and inet 768 more sockets at 0x9000+ (`SOCKET_TABLE_SIZE` 1024, `Core/syscall/Syscall_Socket.h`) |
 | `OS_CONFIG_FILE_MAX_DIR_HANDLE` | 192 | range 4–256 |
 | `OS_CONFIG_SMP_MAX_CPUS` | 16 | |
 | `OS_CONFIG_SMP_ENABLED` | 1 | |
@@ -273,6 +273,8 @@ once to produce the EFI binaries).
 | `OS_CONFIG_NET_IPV4_ADDR` / `MASK` / `GATEWAY` | 10.0.2.15 / 255.255.255.0 / 10.0.2.2 | QEMU user-net defaults |
 | `OS_CONFIG_LINUX_I386_WINDOW_BASE` / `_SIZE` | 0x08000000 / 256 MiB | x86_64: address window for Linux i386 programs; its RAM is withheld at boot (0 disables) |
 | `OS_CONFIG_TRANSLATOR_DIR` | `/Userland/Translator` | where exec/spawn look for `<isa>.ELF` to run a Linux program for the other CPU (`""` disables) |
+| `OS_CONFIG_ARM64_WIN64_4G_WINDOW_MB` | 256 | arm64: RAM from exactly 4 GiB withheld at boot (same RAM minimum) so Wine's upward searches from 4 GiB succeed; the translator then keeps Wine's 128 TiB reserved area from it (0 disables) |
+| `OS_CONFIG_ARM64_WOW64_HIGH_WINDOW_MB` / `_MIN_RAM_MB` | 1024 / 6144 | arm64: RAM in [2 GiB, 4 GiB) withheld at boot so large-address-aware 32-bit Windows programs (Wine WoW64) get more than ~1.1 GiB; taken only with at least `_MIN_RAM_MB` of RAM (0 disables) |
 
 ### Process Capabilities (`Kernel/Core/process/ProcessManager.h`)
 
@@ -299,9 +301,12 @@ once to produce the EFI binaries).
 - **Applications** (`Userland/Application/`, reverse-domain names): the window
   manager (`com.ImplusOS.windowmanager` — compositor, decorations, scene graph,
   theme, IPC input routing), the notification daemon (`com.ImplusOS.sysnotif`),
-  the login screen (`com.ImplusOS.loginui`), `BusyBox`, `XdgOpen` (staged
-  as `/usr/bin/xdg-open`; hands files Linux programs open — e.g. Chromium
-  downloads — to the editor or file manager), and `com.ImplusOS.linuxapp` (the
+  the login screen (`com.ImplusOS.loginui`), the file manager
+  (`com.ImplusOS.filemanager`, Explorer-style; runs `.exe` through Wine),
+  `BusyBox`, `XdgOpen` (staged as `/usr/bin/xdg-open`; hands what Linux
+  programs open — e.g. Chromium's downloads and "Show in folder" — to Wine
+  for Windows programs and to the file manager for everything else), and
+  `com.ImplusOS.linuxapp` (the
   generic X11 host: takes `[Title|][WxH|]/usr/bin/prog --flags` and runs any
   foreign program through `Userland/API/XSession.c`). Each has its own
   `Makefile` that pulls in `Userland/Source/AppCommon.mk` -- except
@@ -360,6 +365,9 @@ arm64 uses different bases (see `Kernel/Arch/arm64/linker/linker.ld`).
   `make -C Userland/Application/com.ImplusOS.windowmanager test ARCH=x86_64`
   builds `Tests/*.c` against the host libc with the file and display syscalls
   stubbed out, and runs them. Worth doing before a QEMU boot.
+  The file manager has the same: `make -C Userland/Application/com.ImplusOS.filemanager
+  test ARCH=x86_64` (its model and its recursive copy / move / delete engine
+  on a host scratch directory).
 
 ## Important Files to Know
 

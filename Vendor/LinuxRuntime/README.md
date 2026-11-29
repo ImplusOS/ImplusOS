@@ -30,6 +30,9 @@ Linux の動的リンカ・共有ライブラリ閉包・ロケールを **ビ�
 | `resolve.sh` | `Resource/chrome` の `DT_NEEDED` 閉包を Debian の `Contents`/`Packages` から解決し `packages.lock` と `closure.txt` を生成（開発時のみ） |
 | `fetch.sh` | `packages.lock` の `.deb` を `cache/` へ取得し sha256 照合 |
 | `stage-x11data.sh` | Xlib のロケールデータと misc フォントの `fonts.dir` の配置（後述） |
+| `stage-certs.sh` | `make certdata`。`ca-certificates` の Mozilla 証明書を連結して `/etc/ssl/certs/ca-certificates.crt` を作る（Debian では `update-ca-certificates` がインストール時に生成するファイル）。Wine の crypt32 はここから Windows の Root ストアを作るので、無いと CryptoAPI で TLS を検証する Windows プログラムがすべて失敗する |
+| `packages.certs.lock` | 手でピンした `ca-certificates`。どの ELF もリンクしないので `resolve.sh` の閉包には現れない |
+| `packages.wine32.lock` | 手でピンした `libwine:i386`。32 ビット Windows プログラム（WoW64）用の i386 PE DLL を `stage-wine.sh` が取り出す |
 | `stage.sh` | `cache/*.deb` を展開し `<STAGE>/lib64`・`<STAGE>/usr/lib/...` へ実体コピー（symlink 解決）、`LICENSES/` に copyright 収集、`closure.txt` の全 soname が揃うか自己検査 |
 | `packages.seed.txt` | 解決の起点にする Debian パッケージ名（`chrome` の直接依存に対応） |
 | `packages.lock` | 生成物・**コミット対象**。`pkg<TAB>version<TAB>deb-url<TAB>sha256` |

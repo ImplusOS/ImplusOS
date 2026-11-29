@@ -508,12 +508,13 @@ vendor_libs:
 # xorg.conf for the Doom (Method A) X path;  fastfetchdata: /usr/bin/fastfetch
 # plus its presets;  desktopdata: the .desktop entries and application icons;
 # winedata: the x86_64 Wine loader, wineserver, builtin PE DLLs and fonts.
+# certdata: the system CA bundle (/etc/ssl/certs/ca-certificates.crt).
 # every staged .deb carries, which is what the window manager builds its
 # application list from.
 # x11data: Xlib's locale data and the misc fonts' fonts.dir.
 linux_runtime_stage:
 ifeq ($(LINUX_RUNTIME_SHIP),1)
-	@$(MAKE) -C $(LINUX_RUNTIME_DIR) stage gtkdata xorgdata fastfetchdata xtermdata x11data alsadata desktopdata winedata locale \
+	@$(MAKE) -C $(LINUX_RUNTIME_DIR) stage gtkdata xorgdata fastfetchdata xtermdata x11data alsadata desktopdata winedata certdata locale \
 		STAGE_DIR="$(abspath $(LINUX_RUNTIME_STAGE))" \
 		CHROME_BIN="$(abspath Userland/Application/Chromium/Resource/chrome)"
 else
@@ -920,7 +921,7 @@ QEMU_NET_DEVICES ?= \
 QEMU_AUDIO_DEVICES ?= \
 	-device ich9-intel-hda \
 	-device hda-duplex
-QEMU_SMP ?= 2
+QEMU_SMP ?= 6
 
 QEMU_COMMON := \
 	-machine $(QEMU_MACHINE) \

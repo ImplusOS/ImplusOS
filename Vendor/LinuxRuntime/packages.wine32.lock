@@ -1,0 +1,11 @@
+# packages.wine32.lock — Vendor/LinuxRuntime (hand-pinned; resolve.sh does not touch it)
+#
+# The 32-bit half of Wine for WoW64: Debian's i386 libwine, of which only the
+# PE modules (usr/lib/i386-linux-gnu/wine/i386-windows) are staged, into the
+# x86_64 tree's i386-windows directory, where the 64-bit loader looks for
+# them when it starts a 32-bit program in its "wow64 mode". Not part of
+# packages.lock: that file is the amd64 DT_NEEDED closure resolve.sh
+# regenerates, and nothing in this package is an ELF dependency of anything.
+# Same snapshot as packages.lock. Staged by stage-wine.sh.
+# columns: <package>\t<version>\t<deb-url>\t<sha256>
+libwine-i386	10.0~repack-6	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/w/wine/libwine_10.0~repack-6_i386.deb	fef4802a6553a17eaa40003333a86fc697440d1d21c5824f2dbd1c444f01527b
