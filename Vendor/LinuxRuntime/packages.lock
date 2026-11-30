@@ -128,6 +128,7 @@ libnettle8t64	3.10.1-1	https://snapshot.debian.org/archive/debian/20250901T00000
 libnghttp2-14	1.64.0-1.1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/n/nghttp2/libnghttp2-14_1.64.0-1.1_amd64.deb	669cf255390473a9d85ccec07e84dc4f0c8df881327d203bddbecee1cafb107b
 libnghttp3-9	1.8.0-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/n/nghttp3/libnghttp3-9_1.8.0-1_amd64.deb	388e4c33b72829cbf0d098afdc8539fa5ba7458eddb077f5538fdb4d5538716b
 libnorm1t64	1.5.9+dfsg-3.1+b2	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/n/norm/libnorm1t64_1.5.9+dfsg-3.1+b2_amd64.deb	cf48143ffa3886224cd0af63a8ecfac6f87177d80e7a053793c8621781b944ea
+libnotify4	0.8.6-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libn/libnotify/libnotify4_0.8.6-1_amd64.deb	6f2beb5a20e948247c0c62aba87a7a2cece07c10e09978d1039b3cad2fa16951
 libnspr4	2:4.36-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/n/nspr/libnspr4_4.36-1_amd64.deb	87fc2039ee89cff2b8010fa9535706b1def40031acfc52bf12197dcb3cb7b064
 libnss3	2:3.110-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/n/nss/libnss3_3.110-1_amd64.deb	e5d60bde29f3bffd7605ee3dc565e40c87697fcb80ebbebda24aaa6852d71554
 libnuma1	2.0.19-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/n/numactl/libnuma1_2.0.19-1_amd64.deb	e578583f73f8208564e5035b18aa729c441fc7ecb389c666923552e123f4d655
@@ -224,6 +225,7 @@ libxcb-render0	1.17.0-2+b1	https://snapshot.debian.org/archive/debian/20250901T0
 libxcb-shm0	1.17.0-2+b1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libx/libxcb/libxcb-shm0_1.17.0-2+b1_amd64.deb	d1777a813f484e89f3dcaadd1d5f2b1a13e9313b6bf70eded16d8ce743208fef
 libxcb-sync1	1.17.0-2+b1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libx/libxcb/libxcb-sync1_1.17.0-2+b1_amd64.deb	0ce4770ed1505be9ddc6473045e4662d062aff2f3077ee684265f01cfb543559
 libxcb-xfixes0	1.17.0-2+b1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libx/libxcb/libxcb-xfixes0_1.17.0-2+b1_amd64.deb	f9c1aafc18bf9e4662e34bbaf3bb00f1f4e8c2fc1dd786fdfb6cb9cb6c64fae7
+libxcb-xkb1	1.17.0-2+b1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libx/libxcb/libxcb-xkb1_1.17.0-2+b1_amd64.deb	a46b8d860fbff32c8021dac6036d83859c24ad8700cd1b977cda116d37a2dd35
 libxcb1	1.17.0-2+b1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libx/libxcb/libxcb1_1.17.0-2+b1_amd64.deb	5c222a72d11b866447da31693254f738430726e3e065a384e82687b2fd2f978b
 libxcomposite1	1:0.4.6-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libx/libxcomposite/libxcomposite1_0.4.6-1_amd64.deb	20e3c1d9b2135f0c8c4246a9fd26a51a57d5850c3b36ecc173c45d6be7328af3
 libxcursor1	1:1.2.3-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libx/libxcursor/libxcursor1_1.2.3-1_amd64.deb	bb0dbf58b804faaa74ed9efdae61c4b14bb0b4855680798f63e5ca6a4954976b
@@ -236,6 +238,7 @@ libxfont2	1:2.0.6-1+b3	https://snapshot.debian.org/archive/debian/20250901T00000
 libxft2	2.3.6-1+b4	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/x/xft/libxft2_2.3.6-1+b4_amd64.deb	0226da7b9186ab7a9f78efcbbefa7ce3b3b398745e1909e124a3d58471fa0edc
 libxi6	2:1.8.2-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libx/libxi/libxi6_1.8.2-1_amd64.deb	093d0903f35bb7a9f6815180ee040e6951fecf9b66c128cd72f064710210606e
 libxinerama1	2:1.1.4-3+b4	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libx/libxinerama/libxinerama1_1.1.4-3+b4_amd64.deb	49d4e1628960407b8be2880a42428e7629801715a8a5697d42c0b0ca0a479911
+libxkbcommon-x11-0	1.7.0-2	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libx/libxkbcommon/libxkbcommon-x11-0_1.7.0-2_amd64.deb	b5cff6287d0d90b66224edfb7208709c5d35511215d87d2836919e4f7d367653
 libxkbcommon0	1.7.0-2	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libx/libxkbcommon/libxkbcommon0_1.7.0-2_amd64.deb	f75ee544f55acc6a271debfab3ea4ae0458afc89d81cfe1a71137e07d4895b86
 libxkbfile1	1:1.1.0-1+b4	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libx/libxkbfile/libxkbfile1_1.1.0-1+b4_amd64.deb	989b61e0eb7f1f99d0e969a5957e9a857a95941d5c0e86d5e2b502008b4ac28e
 libxkbregistry0	1.7.0-2	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libx/libxkbcommon/libxkbregistry0_1.7.0-2_amd64.deb	e9b5a7051efa2b299348b4f6b1ebc1416f2523c4224af495d9cca4adbb22183a

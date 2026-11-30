@@ -278,6 +278,7 @@ libxcb-render.so.0	libxcb-render0	/usr/lib/x86_64-linux-gnu/libxcb-render.so.0
 libxcb-shm.so.0	libxcb-shm0	/usr/lib/x86_64-linux-gnu/libxcb-shm.so.0
 libxcb-sync.so.1	libxcb-sync1	/usr/lib/x86_64-linux-gnu/libxcb-sync.so.1
 libxcb-xfixes.so.0	libxcb-xfixes0	/usr/lib/x86_64-linux-gnu/libxcb-xfixes.so.0
+libxcb-xkb.so.1	libxcb-xkb1	/usr/lib/x86_64-linux-gnu/libxcb-xkb.so.1
 libxcb.so.1	libxcb1	/usr/lib/x86_64-linux-gnu/libxcb.so.1
 libxcvt.so.0	libxcvt0	/usr/lib/x86_64-linux-gnu/libxcvt.so.0
 libxkbcommon.so.0	libxkbcommon0	/usr/lib/x86_64-linux-gnu/libxkbcommon.so.0

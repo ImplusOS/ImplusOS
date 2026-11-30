@@ -2,6 +2,7 @@ Image/
 Build/
 *.d
 *.o
+*.fd
 OVMF_CODE_4M.fd
 OVMF_VARS_4M.fd
 AAVMF_CODE.fd

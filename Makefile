@@ -898,7 +898,7 @@ else ifeq ($(ARCH),arm64)
 # The virt machine has no default display adapter: without one there is no
 # GOP framebuffer and the boot manager has nothing to draw on. ramfb is the
 # plain framebuffer AAVMF publishes as GOP and the kernel takes over as is.
-QEMU_GPU_DEVICES := -device virtio-gpu-pci
+QEMU_GPU_DEVICES := -device virtio-gpu-gl-pci
 else
 QEMU_GPU_DEVICES :=
 endif
@@ -989,14 +989,14 @@ verify_usb:
 
 run_uefi_usb: qemu_input_status qemu_vars
 	@if [ "$(ARCH)" = "arm64" ]; then \
-		$(QEMU_SYSTEM_AARCH64) $(QEMU_COMMON) -bios $(QEMU_FIRMWARE) $(QEMU_USB); \
+		$(QEMU_SYSTEM_AARCH64) $(QEMU_COMMON) -drive if=pflash,format=raw,file=/opt/homebrew/opt/qemu-virgl/share/qemu/edk2-aarch64-code.fd,readonly=on $(QEMU_USB); \
 	else \
 		$(QEMU_SYSTEM_X86_64) $(QEMU_COMMON) -drive if=pflash,format=raw,readonly=on,file=$(QEMU_FIRMWARE) $(QEMU_VARS_DRIVE) $(QEMU_USB); \
 	fi
 
 run_uefi_cdrom: qemu_input_status qemu_vars
 	@if [ "$(ARCH)" = "arm64" ]; then \
-		$(QEMU_SYSTEM_AARCH64) $(QEMU_COMMON) -bios $(QEMU_FIRMWARE) $(QEMU_DISK); \
+		$(QEMU_SYSTEM_AARCH64) $(QEMU_COMMON) -drive if=pflash,format=raw,file=/opt/homebrew/opt/qemu-virgl/share/qemu/edk2-aarch64-code.fd,readonly=on $(QEMU_DISK); \
 	else \
 		$(QEMU_SYSTEM_X86_64) $(QEMU_COMMON) -drive if=pflash,format=raw,readonly=on,file=$(QEMU_FIRMWARE) $(QEMU_VARS_DRIVE) $(QEMU_DISK); \
 	fi

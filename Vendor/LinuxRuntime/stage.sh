@@ -97,7 +97,10 @@ fi
 #       dlopen（さらにそれが libfreeblpriv3.so を dlopen）する。無いと
 #       "FATAL:crypto/nss_util.cc:146] nss_error=-5925" でブラウザごと落ちる。
 #   libnssckbi.so: NSS の組み込みルート証明書モジュール。
-DLOPEN_SONAMES="libsoftokn3.so libfreeblpriv3.so libfreebl3.so libnssckbi.so"
+#   libxkbcommon-x11.so.0: Discord の updater_bootstrap（winit）が X11 の
+#       キーボード初期化で dlopen する（進捗ウィンドウ）。
+#   libnotify.so.4: Electron（Discord）のデスクトップ通知。
+DLOPEN_SONAMES="libsoftokn3.so libfreeblpriv3.so libfreebl3.so libnssckbi.so libxkbcommon-x11.so.0 libnotify.so.4"
 for soname in $DLOPEN_SONAMES; do
 	real="$(find_real "$soname" || true)"
 	if [ -z "$real" ]; then

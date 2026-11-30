@@ -229,3 +229,18 @@ ncurses-base
 # 等が C ロケールでも失敗する。Architecture: all のデータ pkg。配置は stage-x11data.sh。
 # ---------------------------------------------------------------------------
 libx11-data
+
+# ---------------------------------------------------------------------------
+# Discord（Userland/Application/Discord）
+#   tarball の discord / updater_bootstrap は DT_NEEDED が libc 系だけで、本体
+#   （Electron、初回起動時に updates.discord.com から入る）の DT_NEEDED は
+#   Chromium の閉包と同じ。足りないのは dlopen されるだけの 2 本:
+#     libxkbcommon-x11.so.0  updater_bootstrap の進捗ウィンドウ（winit の X11
+#                            キーボード初期化）+ その DT_NEEDED の
+#                            libxcb-xkb.so.1
+#     libnotify.so.4         Electron のデスクトップ通知
+#   どちらも Discord の .deb の Depends / Recommends に載っているもの。
+#   DT_NEEDED に出ないので stage.sh の DLOPEN_SONAMES でも明示する。
+# ---------------------------------------------------------------------------
+libxkbcommon-x11-0
+libnotify4
