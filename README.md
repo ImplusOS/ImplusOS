@@ -25,13 +25,13 @@ Most of the code has been written with the help of AI coding tools.
 | **Boot** | UEFI via EDK2 (both arches) → boot manager → ELF64 kernel; legacy BIOS on x86-64 |
 | **Kernel model** | Monolithic, with loadable driver modules (PIC ELF shared objects) |
 | **Memory** | 4-level paging, bitmap PMM, kernel heap, DMA allocator, KASLR |
-| **Filesystem** | Prefix-mounted VFS → FAT32 (read/write), exFAT (read-only), ISO9660 (read-only), plus DevFS/TmpFS/ProcFS/EtcFS |
+| **Filesystem** | Prefix-mounted VFS → FAT32 (read/write), exFAT (read-only), ISO9660 (read-only), UDF (read-only), plus DevFS/TmpFS/ProcFS/SysFS; `/etc` is a writable tmpfs overlay over the boot medium |
 | **Process model** | Per-process address space, capability-based, round-robin scheduling |
 | **Syscall ABI** | x86_64 `SYSCALL`/`SYSRET`; arm64 `SVC`. Linux syscall-ABI compat layer for foreign binaries |
 | **IPC** | Ring-buffer message queues (256 B/message, 128 messages/process); AF_UNIX sockets |
 | **Display** | VirtIO-GPU and generic UEFI-GOP framebuffer, double-buffered |
 | **Input** | PS/2 and USB HID (keyboard + mouse) |
-| **Networking** | Ethernet / ARP / IPv4 / UDP / TCP / ICMP / DHCP (VirtIO-Net, Intel I219-V, AIC8800 Wi-Fi); userland DNS; TLS primitives in `Library/Crypto` |
+| **Networking** | Ethernet / ARP / IPv4 / UDP / TCP / ICMP (VirtIO-Net, Intel I219-V, AIC8800 Wi-Fi); userland DHCP client and DNS; TLS primitives in `Library/Crypto` |
 | **Audio** | AC97, Intel HDA, VirtIO-Sound |
 | **Hardening** | Kernel stack protector, `-fPIE` kernel, boot-time KASLR RNG |
 | **Debug** | COM1 serial (115200), kernel `printf`, panic handler, 19-phase boot profiler |
@@ -59,7 +59,7 @@ Host tools (Ubuntu/Debian; the build is meant for an interactive Linux shell):
 
 ```bash
 sudo apt install -y build-essential nasm binutils parted \
-  qemu-system-x86 qemu-system-arm dosfstools xorriso mtools util-linux gdb
+  qemu-system-x86 qemu-system-arm dosfstools mtools python3 util-linux gdb
 ```
 
 Cross toolchains — the Makefile auto-detects the Homebrew prefix
@@ -88,18 +88,21 @@ cd ~/edk2 && git submodule update --init && make -C BaseTools
 make                     # full build for the default arch (x86_64)
 make ARCH=arm64          # full build for AArch64
 
-make image               # install-media hybrid ISO -> Image/ImplusOS-x86_64-InstallMedia.iso
-make image_livecd        # LiveCD hybrid ISO        -> Image/ImplusOS-x86_64-LiveCD.iso
+make image               # install media (GPT + FAT32 disk image) -> Image/ImplusOS-x86_64-InstallMedia.img
+make image_livecd        # LiveCD (GPT + FAT32 disk image)        -> Image/ImplusOS-x86_64-LiveCD.img
 
 make run_uefi_usb        # boot the LiveCD in QEMU via UEFI, as a USB disk
-make run_uefi_cdrom      # boot the LiveCD in QEMU via UEFI, as a CD-ROM
-make run_bios_cdrom      # boot the LiveCD in QEMU via legacy BIOS (x86_64 only)
+make run_uefi_disk       # boot the LiveCD in QEMU via UEFI, as a SATA / virtio-blk disk
+make verify_image        # check the image's GPT and FAT32
 
 make clean
 ```
 
-The `run_*` targets boot `Image/ImplusOS-$(ARCH)-LiveCD.iso`, so run
-`make image_livecd` first. Other useful targets: `kernel`, `app_build`,
+The `run_*` targets boot `Image/ImplusOS-$(ARCH)-LiveCD.img`, so run
+`make image_livecd` first. The image is an ordinary GPT disk with one FAT32
+EFI System Partition holding everything, so it can be written to a USB stick
+as is (`dd`), and the running system writes to it like any disk
+(`QEMU_BOOT_SNAPSHOT=1` keeps the image unchanged under QEMU). Other useful targets: `kernel`, `app_build`,
 `driver_build`, `driver_stage`, `recovery_build`, `vendor_libs`,
 `edk2_bootloader`, `edk2_bootmanager`.
 
@@ -116,7 +119,8 @@ The `run_*` targets boot `Image/ImplusOS-$(ARCH)-LiveCD.iso`, so run
 - Process manager, per-process address spaces, capability-based security,
   round-robin preemptive scheduling.
 - VFS with longest-prefix mounts: FAT32 (read/write), exFAT (read-only),
-  ISO9660 (read-only), DevFS, TmpFS, ProcFS, EtcFS.
+  ISO9660 and UDF (read-only), DevFS, TmpFS, ProcFS, SysFS; `/etc` is a
+  writable tmpfs overlay over the boot medium's.
 - Loadable PIC driver modules with runtime unload/reload:
   - Bus: PCI, USB (OHCI/UHCI/EHCI/XHCI) with HID and Mass Storage classes.
   - Block: AHCI, NVMe, VirtIO-Blk.
@@ -124,8 +128,8 @@ The `run_*` targets boot `Image/ImplusOS-$(ARCH)-LiveCD.iso`, so run
   - Input: PS/2 keyboard and mouse; USB HID.
   - NIC: VirtIO-Net, Intel I219-V, AIC8800D80 Wi-Fi (with firmware blob).
   - Audio: AC97, Intel HDA, VirtIO-Sound.
-- Network stack: Ethernet, ARP, IPv4, UDP, TCP, ICMP, DHCP client; userland
-  DNS resolver; a crypto library (`Library/Crypto`) with AES-GCM,
+- Network stack: Ethernet, ARP, IPv4, UDP, TCP, ICMP; a userland DHCP client
+  (`com.ImplusOS.dhcpclient`) and DNS resolver; a crypto library (`Library/Crypto`) with AES-GCM,
   ChaCha20-Poly1305, SHA-2, RSA, ECDSA/ECDHE, Ed25519, X25519, X.509
   verification and a TLS 1.3 record/key-schedule layer.
 - IPC via ring-buffer message queues; AF_UNIX sockets.
@@ -184,7 +188,7 @@ ImplusOS/
 │   ├── Drivers/         Loadable driver modules + kernel-resident glue (Module/)
 │   ├── IPC/             Message queues + AF_UNIX
 │   ├── MemoryManagement/ PMM, heap, DMA
-│   ├── Network/         Ethernet/ARP/IPv4/UDP/TCP/ICMP/DHCP
+│   ├── Network/         Ethernet/ARP/IPv4/UDP/TCP/ICMP
 │   ├── Platform/        ACPI, interrupt controllers, I/O protocols, timer
 │   ├── config/arch.mk   Per-architecture flags
 │   └── include/          Shared headers (arch_ops.h, status.h, config.h, ...)

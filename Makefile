@@ -13,8 +13,8 @@ SHELL := /bin/bash
 export MTOOLSRC := /dev/null
 
 .PHONY: all kernel app_build driver_build driver_stage recovery_build install_payload \
-        image image_livecd qemu_input_status qemu_vars verify_usb \
-        run_uefi_usb run_uefi_cdrom run_bios_cdrom \
+        image image_livecd qemu_input_status qemu_vars verify_image verify_usb \
+        run_uefi_usb run_uefi_disk run_uefi_cdrom run_bios_cdrom \
         qemu_disks clean edk2_bootloader edk2_bootmanager vendor_libs linux_runtime_stage
 
 # ── Host OS detection ──────────────────────────────────────────────
@@ -42,7 +42,7 @@ ARCH ?= arm64
 BUILD_ROOT ?= Build
 BUILD_DIR ?= $(BUILD_ROOT)/$(ARCH)
 IMAGE_DIR := Image
-IMAGE := $(IMAGE_DIR)/ImplusOS-$(ARCH)-InstallMedia.iso
+IMAGE := $(IMAGE_DIR)/ImplusOS-$(ARCH)-InstallMedia.img
 
 EDK2_DIR ?= $(HOME)/edk2
 EDK2_TARGET ?= RELEASE
@@ -90,81 +90,52 @@ INSTALL_MANIFEST     := $(INSTALL_PAYLOAD_DIR)/MANIFEST.txt
 # + C.UTF-8 (Docs/Others/TODO_glibc_Port.md §7-3). Shrink once measured.
 INSTALL_DISK_IMAGE_SIZE_MB ?= 2560
 
-IMAGE_STAGE_DIR := $(BUILD_DIR)/ISO_ROOT
-ESP_IMAGE       := $(IMAGE_DIR)/esp-$(ARCH).img
-RECOVERY_ESP_IMAGE_SIZE_MB ?= 16
+# The tree each image is built from, laid out as the image's root.
+IMAGE_STAGE_DIR := $(BUILD_DIR)/IMAGE_ROOT
 
-# Optical-media mastering. The install/live images are now UDF-bridge discs:
-# an ISO9660 volume (kept for firmware/BootManager compatibility and as the
-# kernel's fallback filesystem) that also carries a full UDF structure over
-# the same files. The kernel's UDF driver
-# (Kernel/Source/Drivers/FileSystem/UDF/) is preferred over ISO9660 for
-# optical media and the running OS therefore reads its root from UDF.
+# Boot media. Both images (the LiveCD and the install media) are GPT disk
+# images with a single FAT32 EFI System Partition that holds the whole tree:
+# EFI/BOOT, BootManager, Kernel (+ driver modules), Userland, the Linux
+# runtime, ... The same file boots from a USB stick or any other disk (`dd`
+# it over the device) and in QEMU as a USB stick, an AHCI or a virtio-blk
+# disk (run_uefi_usb / run_uefi_disk). There is no ISO9660/UDF volume and no
+# El Torito catalog any more, so the image is not for optical discs.
 #
-# xorriso/libisofs cannot author UDF, so mastering uses genisoimage (cdrkit)
-# with -udf. Install it with: sudo apt install -y genisoimage
-# Override with ISO_MASTER=... if your genisoimage lives elsewhere.
+# The firmware runs \EFI\BOOT\BOOT<ARCH>.EFI off the ESP, the boot manager
+# reads the kernel and the preloaded driver modules from the same volume
+# through SimpleFileSystem, and the kernel mounts it as the root filesystem
+# with its FAT32 driver (Kernel/Source/Drivers/FileSystem/FAT32). The root is
+# therefore writable; /etc, /tmp, /run and /var stay tmpfs as before.
 #
-# cdrkit is not packaged for macOS; there the Schily cdrtools mkisofs
-# (`brew install cdrtools`) is used instead. It also writes UDF, but spells
-# the EFI El Torito entry differently: -eltorito-platform efi -b <img>
-# instead of cdrkit's -e <img>, and it has no -allow-limited-size (it needs
-# none for files up to 4 GiB). Its default load size covers only part of a
-# 64 MiB ESP, so the entry gets -boot-load-size 1: EDK2's PartitionDxe
-# (ElTorito.c) treats a sector count below 2 as "the partition runs to the
-# end of the disc", which exposes the whole FAT32 image. genisoimage is
-# preferred when both are installed (on Debian, mkisofs is genisoimage).
-ISO_MASTER ?= $(firstword $(shell command -v genisoimage 2>/dev/null) \
-                          $(shell command -v mkisofs 2>/dev/null) genisoimage)
-ifneq ($(findstring genisoimage,$(shell $(ISO_MASTER) -version 2>&1)),)
-ISO_MASTER_FLAGS := -allow-limited-size
-ISO_EFI_BOOT     := -eltorito-alt-boot -e esp.img -no-emul-boot
-else
-ISO_MASTER_FLAGS :=
-ISO_EFI_BOOT     := -eltorito-platform efi -b esp.img -no-emul-boot -boot-load-size 1
-endif
+# Tools/fat_image.py sizes the partition from the staging tree (files
+# rounded up to clusters, directory entries, the FAT) plus IMAGE_FREE_MB of
+# free space, writes the protective MBR and both GPTs, formats the partition
+# in place with mtools (mformat -i IMG@@OFFSET) and copies the tree in with
+# mcopy, then reads the result back and verifies it against the tree (GPT
+# CRCs, FAT type vs. cluster count, every chain, every file's name and size).
+# It refuses a tree FAT32 cannot hold: files of 4 GiB or more, names that
+# differ only in case, characters FAT does not allow. mcopy follows symbolic
+# links, so a link in the tree becomes a copy of its target.
+#
+# IMAGE_CLUSTER_SECTORS=8 is 4 KiB clusters (Microsoft's FAT32 default up to
+# 8 GiB); the kernel driver handles up to 64 KiB, firmware FAT drivers up to
+# 32 KiB.
+IMAGE_FREE_MB ?= 256
+IMAGE_CLUSTER_SECTORS ?= 8
 
-# $(call MASTER_UDF_ISO,<output-iso>,<staging-dir>) -- UEFI-only El Torito
-# boot via the staged esp.img, Rock Ridge + UDF over the tree.
-#
-# No -J: BootManager reads only the ISO9660 Primary VD + Rock Ridge, the
-# kernel reads UDF, so the Joliet volume is dead weight -- and dropping it
-# keeps the ISO9660 descriptor set short enough that Tools/udf_promote.py
-# can slide the UDF Volume Recognition Sequence to sector 18-20, where
-# `file` (and OS probes) expect it on a bridge disc. Without that the image
-# still carries a full UDF filesystem but keeps reporting as plain ISO9660.
-#
-# Then make the same file bootable from a USB stick (USB_HYBRID=1, default).
-# El Torito only works from optical media: a UEFI firmware booting a stick
-# ignores the boot catalog and looks for a GPT/MBR "EFI System" partition, so
-# a bare ISO written with dd shows up as an empty, unbootable disk. The old
-# `isohybrid --uefi` step could not fix that -- it needs an isolinux boot
-# image, fails on this UEFI-only disc, and the failure was swallowed by
-# `|| true`, so the image silently stayed non-USB-bootable.
-#
-# Tools/iso_hybrid_gpt.py writes a protective MBR + GPT into the ISO system
-# area (sectors 0..33, unused by ISO9660), appends a copy of esp.img as a
-# separate EFI System Partition plus the backup GPT after the volume, and
-# verifies the result (FAT type vs. cluster count, GPT CRCs, no overlaps,
-# El Torito EFI entry). Offsets inside the ISO/UDF volume do not move, so
-# optical boot and the kernel's UDF/ISO9660 view are unchanged. The step is
-# idempotent and fails the build on a broken layout; USB_HYBRID=0 skips it.
-USB_HYBRID ?= 1
-define MASTER_UDF_ISO
-	$(ISO_MASTER) \
-		-R -udf \
-		-iso-level 3 \
-		-input-charset utf-8 \
-		$(ISO_MASTER_FLAGS) \
-		-V IMPLUSOS \
-		$(ISO_EFI_BOOT) \
-		-o $(1) \
-		$(2)
-	python3 $(CURDIR)/Tools/udf_promote.py $(1)
-	if [ "$(USB_HYBRID)" = "1" ]; then \
-		python3 -I $(CURDIR)/Tools/iso_hybrid_gpt.py --esp-name esp.img $(1); \
-	fi
+# $(call MASTER_FAT_IMAGE,<output-image>,<staging-dir>)
+define MASTER_FAT_IMAGE
+	python3 -I $(CURDIR)/Tools/fat_image.py build \
+		--free-mb $(IMAGE_FREE_MB) \
+		--cluster-sectors $(IMAGE_CLUSTER_SECTORS) \
+		--label IMPLUSOS \
+		$(2) $(1)
 endef
+
+# Left behind by the ISO9660/UDF builds this replaced: the old staging tree
+# and the El Torito ESP image. Removed by the image targets so they do not
+# keep a few GiB of Build/ and Image/ busy.
+LEGACY_IMAGE_LEFTOVERS := $(BUILD_DIR)/ISO_ROOT $(IMAGE_DIR)/esp-$(ARCH).img
 
 # External Linux runtime (glibc dynamic linker + .so closure + C.UTF-8) staged
 # for external Linux-ABI binaries such as Chromium. The packages are x86_64;
@@ -182,16 +153,7 @@ LINUX_RUNTIME_SHIP := 1
 else
 LINUX_RUNTIME_SHIP := $(LINUX_RUNTIME_TRANSLATED)
 endif
-# Size of the LiveCD ESP (esp.img inside the ISO, and its copy on the USB
-# GPT). It is formatted FAT32 (mformat -F), and UEFI FAT drivers decide the
-# FAT type from the cluster count: below 65525 clusters (~33 MiB with
-# 512-byte clusters) a "FAT32" volume is read as FAT16 and fails to mount.
-# image_livecd refuses anything under 33 MiB; Tools/iso_hybrid_gpt.py checks
-# the same thing on the finished image. (This variable used to be 16 and
-# unused; image_livecd hard-coded 64, which is kept as the default.)
-LIVECD_ESP_IMAGE_SIZE_MB ?= 64
-
-LIVECD_IMAGE := $(IMAGE_DIR)/ImplusOS-$(ARCH)-LiveCD.iso
+LIVECD_IMAGE := $(IMAGE_DIR)/ImplusOS-$(ARCH)-LiveCD.img
 
 BOOT_RESOURCE_DIR := $(firstword $(wildcard BootManager/Source/Resource))
 ifeq ($(BOOT_RESOURCE_DIR),)
@@ -365,6 +327,29 @@ define STAGE_LINUX_ENV
 		fi; \
 		cp "$$f" "$$dst"; \
 	done
+endef
+
+# Plain files every image carries at fixed paths of its root filesystem:
+# each top-level directory under Userland/RootFS/ (today etc/ -- the static
+# configuration glibc's NSS and loader, fontconfig and friends read) is
+# copied into the image root as-is. The kernel generates only the /etc files
+# whose content is its own state (hosts, resolv.conf; Core/vfs/EtcFS.c).
+# Staged after the Linux runtime's /etc, so a file here takes precedence
+# over a package's file of the same name. Generic over whatever exists.
+ROOTFS_SEED_DIR := Userland/RootFS
+define STAGE_ROOTFS
+	for d in $(ROOTFS_SEED_DIR)/*/; do \
+		[ -d "$$d" ] || continue; \
+		cp -R "$${d%/}" "$(1)/"; \
+	done
+endef
+
+# Same, but into a mounted mtools FAT image ($(1) = image path).
+define STAGE_ROOTFS_FAT
+	for d in $(ROOTFS_SEED_DIR)/*/; do \
+		[ -d "$$d" ] || continue; \
+		mcopy -s -o -i $(1) "$${d%/}" ::/; \
+	done;
 endef
 
 # Copies every immediate subdirectory of $(FIRMWARE_SRC_DIR) (e.g. AIC8800/)
@@ -649,6 +634,7 @@ install_payload: all linux_runtime_stage
 	@$(call STAGE_POSIX_SHELL,$(INSTALL_PAYLOAD_ROOT))
 	@$(call STAGE_XDG_OPEN,$(INSTALL_PAYLOAD_ROOT))
 	@$(call STAGE_LINUX_ENV,$(INSTALL_PAYLOAD_ROOT))
+	@$(call STAGE_ROOTFS,$(INSTALL_PAYLOAD_ROOT))
 	@$(call STAGE_AUTOSTART,$(INSTALL_PAYLOAD_ROOT))
 	@$(call STAGE_DRIVER_ELFS,$(INSTALL_PAYLOAD_ROOT))
 	@$(call STAGE_FIRMWARE,$(INSTALL_PAYLOAD_ROOT))
@@ -696,22 +682,12 @@ install_payload: all linux_runtime_stage
 		esac; \
 	done; \
 	$(call STAGE_FIRMWARE_FAT,$$PART_IMG) \
+	$(call STAGE_ROOTFS_FAT,$$PART_IMG) \
 	mcopy -o -i $$PART_IMG $(DRIVER_DB_SRC) ::/Kernel/Driver/DriverDB.txt; \
 
 image: install_payload recovery_build
 	@mkdir -p $(IMAGE_DIR)
-	@rm -f $(IMAGE) $(ESP_IMAGE)
-	@dd if=/dev/zero of=$(ESP_IMAGE) bs=1M count=$(RECOVERY_ESP_IMAGE_SIZE_MB) status=none
-	@mformat -i $(ESP_IMAGE) -v "IMPLUSOS" ::
-	@mmd -i $(ESP_IMAGE) ::/EFI
-	@mmd -i $(ESP_IMAGE) ::/EFI/BOOT
-	@if [ "$(ARCH)" = "x86_64" ]; then \
-		mcopy -o -i $(ESP_IMAGE) $(BOOTLOADER_EFI) ::/EFI/BOOT/BOOTX64.EFI; \
-	else \
-		mcopy -o -i $(ESP_IMAGE) $(BOOTLOADER_EFI) ::/EFI/BOOT/BOOTAA64.EFI; \
-	fi
-	@mcopy -o -i $(ESP_IMAGE) $(BOOTMANAGER_EFI) ::/EFI/BOOT/BOOTMANAGER.EFI
-	@rm -rf $(IMAGE_STAGE_DIR)
+	@rm -rf $(IMAGE) $(LEGACY_IMAGE_LEFTOVERS) $(IMAGE_STAGE_DIR)
 	@mkdir -p \
 		$(IMAGE_STAGE_DIR)/EFI/BOOT \
 		$(IMAGE_STAGE_DIR)/Recovery \
@@ -719,53 +695,28 @@ image: install_payload recovery_build
 		$(IMAGE_STAGE_DIR)/Kernel/Driver/OnDemand \
 		$(IMAGE_STAGE_DIR)/Userland \
 		$(IMAGE_STAGE_DIR)/BootManager/Resource
-	@cp $(ESP_IMAGE) $(IMAGE_STAGE_DIR)/esp.img
 	@cp $(KERNEL_ELF) $(IMAGE_STAGE_DIR)/Kernel/Kernel_Main.ELF
 	@cp $(RECOVERY_INIT_ELF) $(IMAGE_STAGE_DIR)/Userland/Userland.ELF
 	@cp $(INSTALL_PAYLOAD_TGZ) $(IMAGE_STAGE_DIR)/Recovery/ImplusOS-root.tar.gz
 	@cp $(INSTALL_DISK_IMAGE) $(IMAGE_STAGE_DIR)/Recovery/ImplusOS-install.img
 	@cp $(INSTALL_MANIFEST) $(IMAGE_STAGE_DIR)/Recovery/MANIFEST.txt
 	@cp -a $(BOOT_RESOURCE_DIR)/* $(IMAGE_STAGE_DIR)/BootManager/Resource/
-	@if [ "$(ARCH)" = "x86_64" ]; then \
-    	cp $(BOOTLOADER_EFI) $(IMAGE_STAGE_DIR)/EFI/BOOT/BOOTX64.EFI; \
-	else \
-		cp $(BOOTLOADER_EFI) $(IMAGE_STAGE_DIR)/EFI/BOOT/BOOTAA64.EFI; \
-	fi
-
+	@cp $(BOOTLOADER_EFI) $(IMAGE_STAGE_DIR)/EFI/BOOT/$(notdir $(BOOTLOADER_EFI))
 	@cp $(BOOTMANAGER_EFI) $(IMAGE_STAGE_DIR)/EFI/BOOT/BOOTMANAGER.EFI
 	@$(call STAGE_DRIVER_ELFS,$(IMAGE_STAGE_DIR))
 	@$(call STAGE_FIRMWARE,$(IMAGE_STAGE_DIR))
 	@cp $(DRIVER_DB_SRC) $(IMAGE_STAGE_DIR)/Kernel/Driver/DriverDB.txt
-	@$(call MASTER_UDF_ISO,$(IMAGE),$(IMAGE_STAGE_DIR))
+	@$(call MASTER_FAT_IMAGE,$(IMAGE),$(IMAGE_STAGE_DIR))
 
 image_livecd: all linux_runtime_stage
-	@[ "$(LIVECD_ESP_IMAGE_SIZE_MB)" -ge 33 ] || { \
-		echo "LIVECD_ESP_IMAGE_SIZE_MB=$(LIVECD_ESP_IMAGE_SIZE_MB) is too small: a FAT32 ESP needs >= 33 MiB (see comment at LIVECD_ESP_IMAGE_SIZE_MB)"; \
-		exit 1; }
 	@mkdir -p $(IMAGE_DIR)
-	@rm -f $(LIVECD_IMAGE) $(ESP_IMAGE)
-	@dd if=/dev/zero of=$(ESP_IMAGE) bs=1M count=$(LIVECD_ESP_IMAGE_SIZE_MB) status=none
-	@mformat -i $(ESP_IMAGE) -F -v "IMPLUSOS" ::
-	@mmd -i $(ESP_IMAGE) ::/EFI
-	@mmd -i $(ESP_IMAGE) ::/EFI/BOOT
-	@mmd -i $(ESP_IMAGE) ::/BootManager
-	@mmd -i $(ESP_IMAGE) ::/BootManager/Resource
-	@if [ "$(ARCH)" = "x86_64" ]; then \
-		mcopy -o -i $(ESP_IMAGE) $(BOOTLOADER_EFI) ::/EFI/BOOT/BOOTX64.EFI; \
-	else \
-		mcopy -o -i $(ESP_IMAGE) $(BOOTLOADER_EFI) ::/EFI/BOOT/BOOTAA64.EFI; \
-	fi
-	@mcopy -o -i $(ESP_IMAGE) $(BOOTMANAGER_EFI) ::/EFI/BOOT/BOOTMANAGER.EFI
-	@mcopy -s -i $(ESP_IMAGE) $(BOOT_RESOURCE_DIR) ::/BootManager
-	@rm -rf $(IMAGE_STAGE_DIR)
+	@rm -rf $(LIVECD_IMAGE) $(LEGACY_IMAGE_LEFTOVERS) $(IMAGE_STAGE_DIR)
 	@mkdir -p \
 		$(IMAGE_STAGE_DIR)/EFI/BOOT \
 		$(IMAGE_STAGE_DIR)/Kernel/Driver \
 		$(IMAGE_STAGE_DIR)/Kernel/Driver/OnDemand \
 		$(IMAGE_STAGE_DIR)/Userland \
-		$(IMAGE_STAGE_DIR)/Userland \
 		$(IMAGE_STAGE_DIR)/BootManager/Resource
-	@cp $(ESP_IMAGE) $(IMAGE_STAGE_DIR)/esp.img
 	@cp $(KERNEL_ELF) $(IMAGE_STAGE_DIR)/Kernel/Kernel_Main.ELF
 	@cp $(USERLAND_INIT_ELF) $(IMAGE_STAGE_DIR)/Userland/Userland.ELF
 	@for dir in $(APP_DIRS); do \
@@ -780,18 +731,15 @@ image_livecd: all linux_runtime_stage
 	@$(call STAGE_POSIX_SHELL,$(IMAGE_STAGE_DIR))
 	@$(call STAGE_XDG_OPEN,$(IMAGE_STAGE_DIR))
 	@$(call STAGE_LINUX_ENV,$(IMAGE_STAGE_DIR))
+	@$(call STAGE_ROOTFS,$(IMAGE_STAGE_DIR))
 	@$(call STAGE_AUTOSTART,$(IMAGE_STAGE_DIR))
 	@cp -a $(BOOT_RESOURCE_DIR)/* $(IMAGE_STAGE_DIR)/BootManager/Resource/
-	@if [ "$(ARCH)" = "x86_64" ]; then \
-		cp $(BOOTLOADER_EFI) $(IMAGE_STAGE_DIR)/EFI/BOOT/BOOTX64.EFI; \
-	else \
-		cp $(BOOTLOADER_EFI) $(IMAGE_STAGE_DIR)/EFI/BOOT/BOOTAA64.EFI; \
-	fi
+	@cp $(BOOTLOADER_EFI) $(IMAGE_STAGE_DIR)/EFI/BOOT/$(notdir $(BOOTLOADER_EFI))
 	@cp $(BOOTMANAGER_EFI) $(IMAGE_STAGE_DIR)/EFI/BOOT/BOOTMANAGER.EFI
 	@$(call STAGE_DRIVER_ELFS,$(IMAGE_STAGE_DIR))
 	@$(call STAGE_FIRMWARE,$(IMAGE_STAGE_DIR))
 	@cp $(DRIVER_DB_SRC) $(IMAGE_STAGE_DIR)/Kernel/Driver/DriverDB.txt
-	@$(call MASTER_UDF_ISO,$(LIVECD_IMAGE),$(IMAGE_STAGE_DIR))
+	@$(call MASTER_FAT_IMAGE,$(LIVECD_IMAGE),$(IMAGE_STAGE_DIR))
 
 # ?= so the machine type can be switched from the command line or the
 # environment (e.g. QEMU_MACHINE=q35 to mimic a modern PCIe/UEFI PC).
@@ -803,8 +751,15 @@ endif
 
 # Image the run_* targets boot. Defaults to the LiveCD; to try the install
 # media instead:
-#   make run_uefi_usb QEMU_BOOT_IMAGE=Image/ImplusOS-x86_64-InstallMedia.iso
+#   make run_uefi_usb QEMU_BOOT_IMAGE=Image/ImplusOS-x86_64-InstallMedia.img
 QEMU_BOOT_IMAGE ?= $(LIVECD_IMAGE)
+# The image is the guest's root filesystem and the guest writes to it (the
+# kernel keeps /Kernel.log there, see Debug/serial/Serial.c), exactly as on a
+# USB stick. QEMU_BOOT_SNAPSHOT=1 sends those writes to a temporary overlay
+# instead, so every boot starts from the image as built.
+QEMU_BOOT_SNAPSHOT ?= 0
+comma := ,
+QEMU_BOOT_DRIVE_OPTS := format=raw$(if $(filter 1,$(QEMU_BOOT_SNAPSHOT)),$(comma)snapshot=on)
 
 # Writable UEFI variable store. Real firmware keeps NVRAM (boot entries,
 # BootNext, anything BootManager stores); with only the read-only OVMF code
@@ -876,7 +831,7 @@ endif
 
 QEMU_DISPLAY ?= gtk
 # Host-GPU (virgl) rendering for Mesa/Xorg/Chromium inside the guest:
-#   make run_uefi_cdrom QEMU_GPU=virgl
+#   make run_uefi_disk QEMU_GPU=virgl
 # replaces the VGA with a virtio-gpu-gl device (the kernel drives it directly;
 # no plain VGA is needed for the boot screen) and switches
 # the display to an OpenGL-capable backend. The guest then reports
@@ -902,6 +857,21 @@ QEMU_GPU_DEVICES := -device virtio-gpu-gl-pci
 else
 QEMU_GPU_DEVICES :=
 endif
+# Host-side virglrenderer patches (Tools/virglhost): a macOS host only offers
+# virglrenderer an ES 3.0 EGL context, and an unpatched renderer then hides
+# multisampled textures from the guest -- which strands Chromium on the
+# software compositor while Xorg's glamor keeps accelerating. With a patched
+# build present we put it ahead of the Homebrew keg for the QEMU we launch;
+# the keg itself is untouched. See Docs/Others/TODO_Chromium_LinuxABI.md §28.
+VIRGL_HOST_PREFIX ?= $(BUILD_ROOT)/host/virglrenderer
+VIRGL_HOST_LIBDIR := $(VIRGL_HOST_PREFIX)/lib
+QEMU_ENV :=
+ifeq ($(HOST_OS),Darwin)
+ifneq ($(wildcard $(VIRGL_HOST_LIBDIR)/libvirglrenderer.1.dylib),)
+QEMU_ENV := DYLD_LIBRARY_PATH=$(VIRGL_HOST_LIBDIR)
+endif
+endif
+
 QEMU_EXTRA ?= 
 QEMU_DISK_SIZE ?= 128M
 
@@ -938,20 +908,19 @@ QEMU_COMMON := \
 	$(QEMU_EXTRA)
 	
 QEMU_USB := \
-	-drive if=none,id=usbstick,format=raw,file=$(QEMU_BOOT_IMAGE) \
+	-drive if=none,id=usbstick,file=$(QEMU_BOOT_IMAGE),$(QEMU_BOOT_DRIVE_OPTS) \
 	-device usb-storage,bus=xhci.0,drive=usbstick,bootindex=0
 
 ifeq ($(ARCH),arm64)
-# AAVMF has no AHCI/ATAPI driver, so an ide-cd on the ICH9 AHCI never shows up
-# as a boot option there (and the kernel has no virtio-scsi driver for a
-# scsi-cd). virtio-blk is the read-only disc both of them can drive.
+# AAVMF has no AHCI driver, so a disk on the ICH9 AHCI never shows up as a
+# boot option there. virtio-blk is the disk both AAVMF and the kernel drive.
 QEMU_DISK := \
-	-drive if=none,id=cdrom0,file=$(QEMU_BOOT_IMAGE),format=raw,readonly=on \
-	-device virtio-blk-pci,drive=cdrom0,bootindex=0
+	-drive if=none,id=bootdisk,file=$(QEMU_BOOT_IMAGE),$(QEMU_BOOT_DRIVE_OPTS) \
+	-device virtio-blk-pci,drive=bootdisk,bootindex=0
 else
 QEMU_DISK := \
-	-drive if=none,id=cdrom0,file=$(QEMU_BOOT_IMAGE),media=cdrom,format=raw \
-	-device ide-cd,drive=cdrom0,bus=sata.0,bootindex=0
+	-drive if=none,id=bootdisk,file=$(QEMU_BOOT_IMAGE),$(QEMU_BOOT_DRIVE_OPTS) \
+	-device ide-hd,drive=bootdisk,bus=sata.0,bootindex=0
 endif
 
 qemu_disks:
@@ -984,28 +953,37 @@ qemu_vars:
 		fi; \
 	fi
 
-verify_usb:
-	@python3 -I $(CURDIR)/Tools/iso_hybrid_gpt.py --verify --esp-name esp.img $(QEMU_BOOT_IMAGE)
+verify_image:
+	@python3 -I $(CURDIR)/Tools/fat_image.py verify $(QEMU_BOOT_IMAGE)
+
+# Former name, from when the USB layout was grafted onto an ISO.
+verify_usb: verify_image
 
 run_uefi_usb: qemu_input_status qemu_vars
 	@if [ "$(ARCH)" = "arm64" ]; then \
-		$(QEMU_SYSTEM_AARCH64) $(QEMU_COMMON) -drive if=pflash,format=raw,file=/opt/homebrew/opt/qemu-virgl/share/qemu/edk2-aarch64-code.fd,readonly=on $(QEMU_USB); \
+		$(QEMU_ENV) $(QEMU_SYSTEM_AARCH64) $(QEMU_COMMON) -drive if=pflash,format=raw,file=/opt/homebrew/opt/qemu-virgl/share/qemu/edk2-aarch64-code.fd,readonly=on $(QEMU_USB); \
 	else \
-		$(QEMU_SYSTEM_X86_64) $(QEMU_COMMON) -drive if=pflash,format=raw,readonly=on,file=$(QEMU_FIRMWARE) $(QEMU_VARS_DRIVE) $(QEMU_USB); \
+		$(QEMU_ENV) $(QEMU_SYSTEM_X86_64) $(QEMU_COMMON) -drive if=pflash,format=raw,readonly=on,file=$(QEMU_FIRMWARE) $(QEMU_VARS_DRIVE) $(QEMU_USB); \
 	fi
 
-run_uefi_cdrom: qemu_input_status qemu_vars
+run_uefi_disk: qemu_input_status qemu_vars
 	@if [ "$(ARCH)" = "arm64" ]; then \
-		$(QEMU_SYSTEM_AARCH64) $(QEMU_COMMON) -drive if=pflash,format=raw,file=/opt/homebrew/opt/qemu-virgl/share/qemu/edk2-aarch64-code.fd,readonly=on $(QEMU_DISK); \
+		$(QEMU_ENV) $(QEMU_SYSTEM_AARCH64) $(QEMU_COMMON) -drive if=pflash,format=raw,file=/opt/homebrew/opt/qemu-virgl/share/qemu/edk2-aarch64-code.fd,readonly=on $(QEMU_DISK); \
 	else \
-		$(QEMU_SYSTEM_X86_64) $(QEMU_COMMON) -drive if=pflash,format=raw,readonly=on,file=$(QEMU_FIRMWARE) $(QEMU_VARS_DRIVE) $(QEMU_DISK); \
+		$(QEMU_ENV) $(QEMU_SYSTEM_X86_64) $(QEMU_COMMON) -drive if=pflash,format=raw,readonly=on,file=$(QEMU_FIRMWARE) $(QEMU_VARS_DRIVE) $(QEMU_DISK); \
 	fi
 
+# The image used to be an ISO attached as a CD-ROM. It is a disk image now,
+# and this boots it the same way run_uefi_disk does.
+run_uefi_cdrom: run_uefi_disk
+
+# The image carries no BIOS boot code (it is UEFI-only, as the ISO was), so
+# SeaBIOS reports no bootable disk; kept for the BIOS boot-path work.
 run_bios_cdrom:
 	@if [ "$(ARCH)" = "arm64" ]; then \
 		echo "There is no BIOS on arm64."; \
 	else \
-		qemu-system-x86_64 -cdrom $(QEMU_BOOT_IMAGE); \
+		qemu-system-x86_64 -drive file=$(QEMU_BOOT_IMAGE),$(QEMU_BOOT_DRIVE_OPTS); \
 	fi
 
 clean:

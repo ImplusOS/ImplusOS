@@ -19,7 +19,7 @@ set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 ARCH=x86_64
-ISO="$ROOT/Image/ImplusOS-$ARCH-LiveCD.iso"
+IMG="$ROOT/Image/ImplusOS-$ARCH-LiveCD.img"
 FW_DIR="$ROOT/Kernel/Source/Drivers/Firmware/AIC8800"
 OVMF_CODE="$ROOT/OVMF_CODE_4M.fd"
 OVMF_VARS_TEMPLATE="$ROOT/OVMF_VARS_4M.fd"
@@ -39,7 +39,7 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-[ -f "$ISO" ] || { echo "missing $ISO -- make image_livecd AUTOSTART=/Userland/WifiProbe/WifiProbe.ELF" >&2; exit 2; }
+[ -f "$IMG" ] || { echo "missing $IMG -- make image_livecd AUTOSTART=/Userland/WifiProbe/WifiProbe.ELF" >&2; exit 2; }
 command -v qemu-system-x86_64 >/dev/null || { echo "qemu-system-x86_64 not found" >&2; exit 2; }
 
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/aic8800sim.XXXXXX")
@@ -74,8 +74,8 @@ start_qemu() {   # $1 = label, $2 = serial log
         -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
         -drive if=pflash,format=raw,file="$OUT/OVMF_VARS.fd" \
         -device ich9-ahci,id=sata \
-        -drive if=none,id=cdrom0,file="$ISO",media=cdrom,format=raw,readonly=on \
-        -device ide-cd,drive=cdrom0,bus=sata.0,bootindex=0 \
+        -drive if=none,id=bootdisk,file="$IMG",format=raw,snapshot=on \
+        -device ide-hd,drive=bootdisk,bus=sata.0,bootindex=0 \
         -device qemu-xhci,id=xhci \
         -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0 \
         -chardev socket,id=aic,host=127.0.0.1,port="$PORT" \

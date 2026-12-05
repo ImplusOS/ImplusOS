@@ -43,21 +43,21 @@ ImplusOS/
 │   ├── Debug/                 serial, printf, panic
 │   ├── Drivers/               Loadable driver modules + kernel-resident driver glue
 │   │   ├── Audio/{AC97,HDA,VirtIOSound}
-│   │   ├── Block/{AHCI,NVMe,VirtIOBlk}
+│   │   ├── Block/{AHCI,ATA,NVMe,VirtIOBlk}
 │   │   ├── Bus/{PCI,USB/{OHCI,UHCI,EHCI,XHCI,HID,MassStorage}}
 │   │   ├── Display/{ImplusOS_Generic,VirtIO}
 │   │   ├── FileSystem/{FAT32,exFAT,ISO9660}
 │   │   ├── Input/PS2
 │   │   ├── NIC/{VirtIONet,I219V,WiFi}
-│   │   ├── Wi-Fi/AIC8800        Firmware/AIC8800  RTC  Serial  ExampleDriver
+│   │   ├── Wi-Fi/AIC8800        Firmware/AIC8800  RTC/CMOS  Serial  ExampleDriver
 │   │   ├── Manifest/DriverDB.txt  usb/pci VID→on-demand-module map
 │   │   ├── Module/              DriverManager/BusRegistry/DeviceRegistry, *_VFS_Bridge,
 │   │   │                        NetworkBuiltinDrivers, DriverSelect, resident bus gateways
 │   │   └── module.mk            Shared build rules for driver modules
 │   ├── IPC/                   Ring-buffer message queues + AF_UNIX (UnixSocket.c)
 │   ├── MemoryManagement/      Bitmap PMM, kernel heap, DMA allocator
-│   ├── Network/               ethernet, arp, ipv4, icmp, udp, tcp, dhcp, network_main
-│   ├── Platform/              acpi, interrupt, io/Protocol/{AHCI,ATA,USB_MassStorage}, timer
+│   ├── Network/               ethernet, arp, ipv4, icmp, udp, tcp, network_main
+│   ├── Platform/              acpi, interrupt, io (block layer over BlockManager), timer
 │   ├── config/arch.mk         Per-architecture compiler/linker flags
 │   └── include/               interfaces/arch_ops.h, kernel/{status.h,config.h,
 │                              boot_info.h,interfaces/vfs_types.h}
@@ -73,6 +73,8 @@ ImplusOS/
 │   │                        Socket.h, Audio.h, WiFi.h, OSDebug.h, ...) + helper
 │   │                        libs (FreeType.c, XMLParser.c)
 │   ├── Application/         com.ImplusOS.windowmanager, com.ImplusOS.sysnotif, BusyBox
+│   ├── RootFS/              Plain files staged into every image root (etc/: passwd,
+│   │                        nsswitch.conf, fonts/fonts.conf, ...; not kernel-generated)
 │   ├── Syscalls.c/.h        Unified syscall wrapper
 │   ├── Userland.c           Init process (_start entry point)
 │   └── Userland.ld          Linker script for userland ELFs
@@ -95,7 +97,7 @@ ImplusOS/
 
 ```bash
 sudo apt install -y build-essential nasm binutils parted \
-  qemu-system-x86 qemu-system-arm dosfstools xorriso mtools util-linux gdb
+  qemu-system-x86 qemu-system-arm dosfstools mtools python3 util-linux gdb
 
 # Cross toolchains (Homebrew formulae are what the Makefile auto-detects;
 # it looks under /home/linuxbrew/.linuxbrew on Linux, /opt/homebrew or
@@ -122,14 +124,15 @@ the `CLANGDWARF` toolchain (`EDK2_TOOLCHAIN=`, `EDK2_TARGET=RELEASE`).
 | `make driver_stage` | Build drivers + copy `.ELF`s into the staging dir |
 | `make recovery_build` | Build the recovery-environment init |
 | `make vendor_libs` | Build the vendored library (freetype) |
-| `make image` | Build the install-media hybrid ISO (`Image/ImplusOS-$(ARCH)-InstallMedia.iso`) |
-| `make image_livecd` | Build the LiveCD hybrid ISO (`Image/ImplusOS-$(ARCH)-LiveCD.iso`) |
+| `make image` | Build the install media (`Image/ImplusOS-$(ARCH)-InstallMedia.img`): a GPT disk image with one FAT32 ESP holding the whole tree, made by `Tools/fat_image.py` (mtools) |
+| `make image_livecd` | Build the LiveCD (`Image/ImplusOS-$(ARCH)-LiveCD.img`), the same kind of FAT32 disk image |
 | `make run_uefi_usb` | Boot the LiveCD image in QEMU via UEFI, as a USB disk |
-| `make run_uefi_cdrom` | Boot the LiveCD image in QEMU via UEFI, as a CD-ROM |
-| `make run_bios_cdrom` | Boot the LiveCD image in QEMU via legacy BIOS (x86_64 only) |
+| `make run_uefi_disk` | Boot the LiveCD image in QEMU via UEFI, as a SATA (x86_64) / virtio-blk (arm64) disk; `run_uefi_cdrom` is an alias |
+| `make verify_image` | Check the image's GPT and FAT32 (`Tools/fat_image.py verify`) |
+| `make run_bios_cdrom` | Legacy BIOS boot (x86_64 only); the FAT32 image is UEFI-only, so SeaBIOS finds nothing to boot |
 | `make clean` | Remove `Build/` and `Image/` |
 
-The `run_*` targets boot `Image/ImplusOS-$(ARCH)-LiveCD.iso`, so run
+The `run_*` targets boot `Image/ImplusOS-$(ARCH)-LiveCD.img` (writable; `QEMU_BOOT_SNAPSHOT=1` for `snapshot=on`), so run
 `make image_livecd` first (or run `make edk2_bootloader edk2_bootmanager`
 once to produce the EFI binaries).
 
@@ -141,7 +144,7 @@ once to produce the EFI binaries).
 - `Build/$(ARCH)/Userland/Userland.ELF` — init process
 - `Build/Modules/$(ARCH)/<name>/<name>.ELF` — driver modules
 - `Build/$(ARCH)/Userland/<app>/<name>.ELF` — apps
-- `Image/ImplusOS-$(ARCH)-InstallMedia.iso`, `Image/ImplusOS-$(ARCH)-LiveCD.iso`
+- `Image/ImplusOS-$(ARCH)-InstallMedia.img`, `Image/ImplusOS-$(ARCH)-LiveCD.img`
 
 ### Compiler / Linker Flags (`Kernel/config/arch.mk`, top-level `Makefile`)
 
@@ -188,6 +191,15 @@ once to produce the EFI binaries).
   `Kernel/include/kernel/status.h`. (Some older VFS/driver APIs still return
   `bool`; migration to `os_status_t` is incremental — `TODO_OS_Refactor.md` §7.)
 - **Configuration**: compile-time `#define`s in `Kernel/include/kernel/config.h`.
+- **No device/service policy in the kernel**: no RTC code (`CLOCK_REALTIME`
+  starts from UEFI `GetTime()` passed in `BOOT_INFO.BootWallClock` and
+  re-bases on the first `DEVICE_TYPE_RTC` module, `Drivers/RTC/CMOS` on a PC),
+  no DHCP client (userland, `com.ImplusOS.dhcpclient`, through
+  SYSCALL_NET_GET_LINK / NET_SET_IPV4 / UDP_SEND_FROM), no generated `/etc`
+  files (`/etc` is a tmpfs overlay over the boot medium's, `vfs_mount_overlay()`),
+  and no GPU-specific DRM UAPI (driver-private DRM commands go to
+  `driver_display_t.gpu_drm_ioctl`; virtio_gpu's are in
+  `Drivers/Display/VirtIO/VirtIO_Drm.c`). Status: `TODO_OS_Refactor.md` §14.
 - **Process model**: per-process address space (x86_64 CR3 / arm64 TTBR0_EL1),
   capability bitmask, round-robin scheduling with timer preemption.
 - **Hardening**: `-fstack-protector-strong` in the kernel; `__stack_chk_guard`
@@ -228,14 +240,16 @@ once to produce the EFI binaries).
   `com.ImplusOS.sysnotif`, then idles.
 - **Applications** (`Userland/Application/`, reverse-domain names): the window
   manager (`com.ImplusOS.windowmanager` — compositor, decorations, scene graph,
-  theme, IPC input routing), the notification daemon (`com.ImplusOS.sysnotif`),
+  theme, IPC input routing), the notification daemon (`com.ImplusOS.sysnotif`), the DHCP client
+  (`com.ImplusOS.dhcpclient`, started first by init: leases the address and
+  writes `/etc/resolv.conf`, `/etc/hosts`, `/run/dhcp/lease`),
   and `BusyBox`. Each has its own `Makefile` that pulls in `Userland/AppCommon.mk`.
   The window manager's launcher list is `.../windowmanager/Resource/Apps/apps.list`.
 - **POSIX layer**: `libc/I_libc/Source/src/posix.c` maps native syscalls to
   POSIX (open/read/write/fork/exec/socket/pthread/...). Name lookup goes through
   `getaddrinfo()`/`gethostbyname()`, backed by the DNS stub resolver in
   `libc/I_libc/Source/src/resolv.c` (UDP, TCP fallback on truncation, TTL
-  cache). Applications resolve names only through `<netdb.h>`.
+  cache; the server is the first `nameserver` of `/etc/resolv.conf`). Applications resolve names only through `<netdb.h>`.
 - **Syscall wrappers**: `Userland/API/*.h` call `Userland/Syscalls.c`, which
   dispatches to `libc/I_libc/src/sys/$(ARCH)/hal_syscall.c`.
 

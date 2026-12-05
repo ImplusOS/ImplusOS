@@ -16,7 +16,7 @@ Default build arch is `x86_64`; use `ARCH=arm64` for AArch64.
 ```bash
 # Host tools (Ubuntu/Debian)
 sudo apt install -y build-essential nasm binutils parted \
-  qemu-system-x86 qemu-system-arm dosfstools xorriso mtools util-linux gdb
+  qemu-system-x86 qemu-system-arm dosfstools mtools python3 util-linux gdb
 # Cross toolchain (Homebrew formulae; auto-detected under
 # /home/linuxbrew/.linuxbrew on Linux)
 brew install x86_64-elf-gcc x86_64-elf-binutils aarch64-elf-gcc aarch64-elf-binutils lld gptfdisk
@@ -24,11 +24,12 @@ brew install x86_64-elf-gcc x86_64-elf-binutils aarch64-elf-gcc aarch64-elf-binu
 
 make                 # full build for ARCH (default x86_64)
 make ARCH=arm64      # build for AArch64
-make image           # install-media hybrid ISO  -> Image/ImplusOS-$(ARCH)-InstallMedia.iso
-make image_livecd    # LiveCD hybrid ISO         -> Image/ImplusOS-$(ARCH)-LiveCD.iso
+make image           # install media, GPT + FAT32 disk image -> Image/ImplusOS-$(ARCH)-InstallMedia.img
+make image_livecd    # LiveCD, GPT + FAT32 disk image        -> Image/ImplusOS-$(ARCH)-LiveCD.img
 make run_uefi_usb    # boot LiveCD in QEMU, UEFI, USB disk
-make run_uefi_cdrom  # boot LiveCD in QEMU, UEFI, CD-ROM
-make run_bios_cdrom  # boot LiveCD in QEMU, legacy BIOS (x86_64 only)
+make run_uefi_disk   # boot LiveCD in QEMU, UEFI, SATA/virtio-blk disk (run_uefi_cdrom: alias)
+make verify_image    # check the image's GPT + FAT32 (Tools/fat_image.py verify)
+make run_bios_cdrom  # legacy BIOS (x86_64 only); the FAT32 image is UEFI-only
 make clean
 ```
 
@@ -80,8 +81,8 @@ ImplusOS/
 │   │                          NetworkBuiltinDrivers, resident bus gateways), module.mk
 │   ├── IPC/                   ring-buffer message queues + AF_UNIX (UnixSocket.c)
 │   ├── MemoryManagement/      bitmap PMM, heap, DMA
-│   ├── Network/               ethernet, arp, ipv4, icmp, udp, tcp, dhcp, network_main
-│   ├── Platform/              acpi, interrupt, io/Protocol/{AHCI,ATA,USB_MassStorage}, timer
+│   ├── Network/               ethernet, arp, ipv4, icmp, udp, tcp, network_main
+│   ├── Platform/              acpi, interrupt, io (block layer over BlockManager), timer
 │   ├── config/arch.mk
 │   └── include/               interfaces/arch_ops.h, kernel/{status.h,config.h,boot_info.h}
 ├── Library/                 shared source lib built into kernel AND userland:
@@ -91,6 +92,7 @@ ImplusOS/
 ├── Userland/
 │   ├── API/                 typed syscall wrappers + FreeType.c/XMLParser.c helpers
 │   ├── Application/          com.ImplusOS.windowmanager, com.ImplusOS.sysnotif, BusyBox
+│   ├── RootFS/              files staged into every image root (etc/ configuration)
 │   ├── Syscalls.c/.h        unified syscall wrapper
 │   ├── Userland.c           init process (_start)
 │   └── Userland.ld
