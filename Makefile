@@ -616,7 +616,8 @@ install_payload: all linux_runtime_stage
 		$(INSTALL_PAYLOAD_ROOT)/Kernel/Driver \
 		$(INSTALL_PAYLOAD_ROOT)/Kernel/Driver/OnDemand \
 		$(INSTALL_PAYLOAD_ROOT)/Userland \
-		$(INSTALL_PAYLOAD_ROOT)/BootManager
+		$(INSTALL_PAYLOAD_ROOT)/BootManager \
+		$(INSTALL_PAYLOAD_ROOT)/mnt
 	@cp $(BOOTLOADER_EFI)       $(INSTALL_PAYLOAD_ROOT)/EFI/BOOT/$(notdir $(BOOTLOADER_EFI))
 	@cp $(BOOTMANAGER_EFI)      $(INSTALL_PAYLOAD_ROOT)/EFI/BOOT/BOOTMANAGER.EFI
 	@cp $(KERNEL_ELF)           $(INSTALL_PAYLOAD_ROOT)/Kernel/Kernel_Main.ELF
@@ -711,12 +712,15 @@ image: install_payload recovery_build
 image_livecd: all linux_runtime_stage
 	@mkdir -p $(IMAGE_DIR)
 	@rm -rf $(LIVECD_IMAGE) $(LEGACY_IMAGE_LEFTOVERS) $(IMAGE_STAGE_DIR)
+	@# mnt/: an empty directory, so / lists the place the ext2/3/4 driver
+	@# mounts its volumes (/mnt/<label>; the VFS serves /mnt from the driver).
 	@mkdir -p \
 		$(IMAGE_STAGE_DIR)/EFI/BOOT \
 		$(IMAGE_STAGE_DIR)/Kernel/Driver \
 		$(IMAGE_STAGE_DIR)/Kernel/Driver/OnDemand \
 		$(IMAGE_STAGE_DIR)/Userland \
-		$(IMAGE_STAGE_DIR)/BootManager/Resource
+		$(IMAGE_STAGE_DIR)/BootManager/Resource \
+		$(IMAGE_STAGE_DIR)/mnt
 	@cp $(KERNEL_ELF) $(IMAGE_STAGE_DIR)/Kernel/Kernel_Main.ELF
 	@cp $(USERLAND_INIT_ELF) $(IMAGE_STAGE_DIR)/Userland/Userland.ELF
 	@for dir in $(APP_DIRS); do \
@@ -875,6 +879,25 @@ endif
 QEMU_EXTRA ?= 
 QEMU_DISK_SIZE ?= 128M
 
+# QEMU_DATA_DISK=path/to/disk.img attaches a second, raw disk next to the
+# boot image (NVMe on arm64, the second AHCI port on x86_64), e.g. an ext4
+# volume made with `mke2fs -t ext4 -L data disk.img 1G`; it shows up as
+# /mnt/<label>. Not a boot option (no bootindex), so OVMF's VARS stay valid.
+# Not a second virtio-blk on arm64: the VirtIOBlk module drives only the
+# first virtio-blk device, the boot disk.
+QEMU_DATA_DISK ?=
+ifneq ($(strip $(QEMU_DATA_DISK)),)
+ifeq ($(ARCH),arm64)
+QEMU_DATA_DEVICES := \
+	-drive if=none,id=datadisk,format=raw,file=$(QEMU_DATA_DISK) \
+	-device nvme,serial=implusdata,drive=datadisk
+else
+QEMU_DATA_DEVICES := \
+	-drive if=none,id=datadisk,format=raw,file=$(QEMU_DATA_DISK) \
+	-device ide-hd,drive=datadisk,bus=sata.1
+endif
+endif
+
 QEMU_SYSTEM_AARCH64 ?= qemu-system-aarch64
 QEMU_SYSTEM_X86_64 ?= qemu-system-x86_64
 # usb-tablet is an absolute pointer: the guest cursor follows the host cursor
@@ -905,6 +928,7 @@ QEMU_COMMON := \
 	$(QEMU_GPU_DEVICES) \
 	-display $(QEMU_DISPLAY) \
 	-serial stdio \
+	$(QEMU_DATA_DEVICES) \
 	$(QEMU_EXTRA)
 	
 QEMU_USB := \

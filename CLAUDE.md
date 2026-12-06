@@ -57,7 +57,7 @@ ImplusOS/
 │   │   ├── Block/{AHCI,ATA,NVMe,VirtIOBlk}
 │   │   ├── Bus/{PCI,USB/{OHCI,UHCI,EHCI,XHCI,HID,MassStorage}}
 │   │   ├── Display/{ImplusOS_Generic,VirtIO}
-│   │   ├── FileSystem/{FAT32,exFAT,ISO9660,UDF}
+│   │   ├── FileSystem/{FAT32,exFAT,ISO9660,UDF,ExtFS}
 │   │   ├── Input/PS2
 │   │   ├── NIC/{VirtIONet,I219V,WiFi}
 │   │   ├── Wi-Fi/AIC8800        Firmware/AIC8800  RTC/CMOS  Serial  ExampleDriver
@@ -314,7 +314,8 @@ its root filesystem; `/Kernel.log` lives there, capped at
   window-manager session and stays resident as the session leader.
 - **Applications** (`Userland/Application/`, reverse-domain names): the window
   manager (`com.ImplusOS.windowmanager` — compositor, decorations, scene graph,
-  theme, IPC input routing), the notification daemon (`com.ImplusOS.sysnotif`), the DHCP client
+  theme, IPC input routing, depth-layered "spatial" wallpaper made by
+  `Tools/spatial_wallpaper.py`), the notification daemon (`com.ImplusOS.sysnotif`), the DHCP client
   (`com.ImplusOS.dhcpclient`, started first by init: leases the address and
   writes `/etc/resolv.conf`, `/etc/hosts`, `/run/dhcp/lease`),
   the login screen (`com.ImplusOS.loginui`), the file manager
