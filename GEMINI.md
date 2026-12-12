@@ -1,12 +1,12 @@
 # GEMINI.md — ImplusOS Project Guide for Gemini CLI
 
-*Last reviewed: 2026-08-29. See `CLAUDE.md` / `AGENTS.md` for the long form.*
+*Last reviewed: 2026-12-12. See `CLAUDE.md` / `AGENTS.md` for the long form.*
 
 ## Project Summary
 
 ImplusOS is a hobby OS with a monolithic kernel + loadable driver modules and a
 custom freestanding libc. Targets **x86_64** (primary, booted in QEMU) and
-**arm64** (in progress). Boots via UEFI (both arches) or legacy BIOS (x86_64).
+**arm64** (boots to the desktop in QEMU). Boots via UEFI (both arches) or legacy BIOS (x86_64).
 Default build arch is `x86_64`; use `ARCH=arm64` for AArch64.
 
 ## Quick Reference
@@ -47,12 +47,12 @@ Other targets: `kernel`, `app_build`, `driver_build`,
 | UEFI (EDK2) | `CLANGDWARF` / `X64` | `CLANGDWARF` / `AARCH64` |
 | QEMU firmware | `OVMF_CODE_4M.fd` | `AAVMF_CODE.fd` |
 
-### Key Compiler Flags (`Kernel/config/arch.mk`)
+### Key Compiler Flags (`Kernel/Source/config/arch.mk`)
 
 - Kernel: `-ffreestanding -fstack-protector-strong -fPIE -fno-plt -fno-builtin
   -nostdlib -nostartfiles -nodefaultlibs -mcmodel=small -mno-red-zone -O2
   -DKERNEL -DPLATFORM_X86_64` (arm64: `-DPLATFORM_ARM64 -mstrict-align
-  -mno-outline-atomics`)
+  -mno-outline-atomics -mgeneral-regs-only`)
 - Kernel link: `-nostdlib -e kernel_main -pie --no-dynamic-linker -T
   Arch/$(ARCH)/linker/linker.ld --gc-sections`
 - Userland: freestanding, `-mcmodel=large -mno-red-zone` (x86_64)
@@ -90,12 +90,13 @@ ImplusOS/
 │                            ECDSA/ECDHE, Ed25519, X25519, X509+verify, ASN1, Base64, CSPRNG,
 │                            TLS record + TLS1.3 key schedule), Unicode/{CP932,UTF8}, Identifier/UUID
 ├── Userland/
-│   ├── API/                 typed syscall wrappers + FreeType.c/XMLParser.c helpers
-│   ├── Application/          com.ImplusOS.windowmanager, com.ImplusOS.sysnotif, BusyBox
+│   ├── API/                 typed syscall wrappers + UI/XML/helper libraries
+│   ├── Application/         loginui, windowmanager, filemanager, sysnotif, BusyBox,
+│   │                        Linux app host, Translator build, and desktop launchers
 │   ├── RootFS/              files staged into every image root (etc/ configuration)
-│   ├── Syscalls.c/.h        unified syscall wrapper
-│   ├── Userland.c           init process (_start)
-│   └── Userland.ld
+│   ├── Source/Syscalls.c    unified syscall wrapper
+│   ├── Source/Userland.c    init process (_start)
+│   └── Source/Userland.ld
 ├── libc/I_libc/             freestanding libc; src/sys/{x86_64,arm64}/hal_syscall.c
 ├── RecoveryEnvironment/     Recovery.c + Makefile (used by the install media)
 ├── Vendor/                  Header/ (stb_truetype.h, stb_image.h), Library/freetype
@@ -126,28 +127,30 @@ driver_module_deferred → audio_network_init
 ```
 
 `kernel_main.c` selects arch-specific behavior through `arch_ops_t`
-(`Kernel/include/interfaces/arch_ops.h`), not `#ifdef`.
+(`Kernel/Source/include/interfaces/arch_ops.h`), not `#ifdef`.
 
 ### Syscall Convention
 
 - x86_64: `SYSCALL`/`SYSRET`; number in `RAX`; args `RDI, RSI, RDX, R10, R8, R9`;
   return in `RAX`.
 - arm64: `SVC #0`; number in `X8`; args `X0`–`X5`; return in `X0`.
-- Numbers: `Kernel/Core/syscall/Syscall_Main.h`. Dispatch: `Syscall_Dispatch.c`.
-- Foreign ABIs go through `Kernel/Compat/` (`compat_registry` + per-ABI table);
-  `Kernel/Compat/Linux/` implements the Linux x86_64 ABI, selected when
+- Numbers: `Kernel/Source/Core/syscall/Syscall_Main.h`. Dispatch: `Syscall_Dispatch.c`.
+- Foreign ABIs go through `Kernel/Source/Compat/` (`compat_registry` + per-ABI table);
+  `Kernel/Source/Compat/Linux/` implements Linux x86_64, i386, and AArch64 front ends,
+  selected when
   `ELF_Loader.c` detects `EI_OSABI == ELFOSABI_LINUX`.
 
 ### Error Model
 
 - Kernel functions return `os_status_t` (int64_t): `0`/positive = success,
-  negative = error (`Kernel/include/kernel/status.h`, `os_status_to_errno()`).
+  negative = error (`Kernel/Source/include/kernel/status.h`, `os_status_to_errno()`).
 - Some older VFS/driver APIs still return `bool`; the `os_status_t` migration is
   incremental.
 
 ### Process Model
 
-- Up to `OS_CONFIG_PROCESS_MAX_COUNT` = **256** processes.
+- Up to `OS_CONFIG_PROCESS_MAX_COUNT` = **1024** task slots.
+- `OS_CONFIG_FILE_MAX_FD` = **8192** system-wide fd slots.
 - Per-process address space (x86_64 CR3 / arm64 TTBR0_EL1).
 - Capabilities: `SERIAL, PROCESS, FILE, MEMORY, INPUT, SIGNAL, IPC, NETWORK,
   DISPLAY` (`PROCESS_CAP_DEFAULT_MASK` grants all).
@@ -167,25 +170,25 @@ driver_module_deferred → audio_network_init
   (ImplusOS_Generic FB, VirtIO-GPU), Input (PS/2), NIC (VirtIO-Net, I219V,
   AIC8800 Wi-Fi), Block (AHCI, NVMe, VirtIO-Blk), Audio (AC97, HDA, VirtIO-Sound).
 - Kernel-resident glue (bus gateways, per-FS `*_VFS_Bridge.c`,
-  `NetworkBuiltinDrivers.c`) lives in `Kernel/Drivers/Module/`.
+  `NetworkBuiltinDrivers.c`) lives in `Kernel/Source/Drivers/Module/`.
 - Runtime unload/reload via `driver_manager_unload_module()` /
   `driver_manager_reload_module()`.
 
 ### IPC
 
 - Ring-buffer message queue per process: 256 bytes/message,
-  128 messages/process (`Kernel/IPC/IPC_Main.h`).
-- AF_UNIX sockets in `Kernel/IPC/UnixSocket.c`.
+  128 messages/process (`Kernel/Source/IPC/IPC_Main.h`).
+- AF_UNIX sockets in `Kernel/Source/IPC/UnixSocket.c`.
 
 ### Network Stack
 
-- `Kernel/Network/`: Ethernet → ARP → IPv4 → {UDP, TCP, ICMP}; DHCP client.
+- `Kernel/Source/Network/`: Ethernet → ARP → IPv4 → {UDP, TCP, ICMP}; DHCP client.
 - Each protocol layer is also registered into `DeviceRegistry` under
   `DEVICE_TYPE_NET_PROTOCOL` with a real vtable + `deps[]`
-  (`Kernel/Drivers/Module/NetworkBuiltinDrivers.c`) — a hybrid step toward
+  (`Kernel/Source/Drivers/Module/NetworkBuiltinDrivers.c`) — a hybrid step toward
   fully modular protocol drivers (`Docs/Architecture/Network_Stack.md`).
 - Userland: Berkeley sockets and DNS (`getaddrinfo`/`gethostbyname`) via the
-  libc POSIX layer (`libc/I_libc/Source/src/{posix,resolv}.c`). TLS primitives live in `Library/Crypto/`.
+  libc POSIX layer (`libc/I_libc/Source/src/{posix,resolv}.c`). TLS primitives live in `Library/Source/Crypto/`.
 
 ### POSIX Compatibility (`libc/I_libc/Source/src/posix.c`)
 
@@ -209,16 +212,16 @@ DNS stub resolver in `resolv.c`).
 
 | File | Description |
 |---|---|
-| `Kernel/Core/kernel_main.c` | Kernel entry + 19-phase init |
-| `Kernel/include/interfaces/arch_ops.h` | x86_64/arm64 abstraction vtable |
-| `Kernel/Core/syscall/Syscall_Main.h` | Native syscall numbers |
-| `Kernel/Core/syscall/Syscall_Dispatch.c` | Native syscall dispatch |
-| `Kernel/Compat/Linux/Syscall_LinuxCompat.c` | Linux ABI translation table |
-| `Kernel/include/kernel/config.h` | Compile-time kernel config |
-| `Kernel/include/kernel/status.h` | Error codes + errno mapping |
-| `Kernel/Drivers/Module/DriverBinary.h` | Driver API vtable |
-| `Kernel/Core/process/ProcessManager.h` | Process API + capabilities |
-| `Userland/Userland.c` | Init process |
+| `Kernel/Source/Core/kernel_main.c` | Kernel entry + 19-phase init |
+| `Kernel/Source/include/interfaces/arch_ops.h` | x86_64/arm64 abstraction vtable |
+| `Kernel/Source/Core/syscall/Syscall_Main.h` | Native syscall numbers |
+| `Kernel/Source/Core/syscall/Syscall_Dispatch.c` | Native syscall dispatch |
+| `Kernel/Source/Compat/Linux/Syscall_LinuxCompat.c` | Linux ABI translation table |
+| `Kernel/Source/include/kernel/config.h` | Compile-time kernel config |
+| `Kernel/Source/include/kernel/status.h` | Error codes + errno mapping |
+| `Kernel/Source/Drivers/Module/DriverBinary.h` | Driver API vtable |
+| `Kernel/Source/Core/process/ProcessManager.h` | Process API + capabilities |
+| `Userland/Source/Userland.c` | Init process |
 | `libc/I_libc/Source/src/posix.c` | POSIX layer (incl. `getaddrinfo`) |
 | `Docs/Architecture/Boot_Sequence.md` | Canonical boot-phase reference |
 

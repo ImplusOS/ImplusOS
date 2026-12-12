@@ -5,9 +5,8 @@ loadable driver modules, a UEFI (and legacy-BIOS, on x86-64) boot path, a minima
 freestanding C library, and a small graphical userland.
 
 The default build target is **x86_64** (the architecture that is regularly booted
-and tested in QEMU). Pass `ARCH=arm64` to build for **AArch64**; that port is
-still in progress and its kernel link currently fails on a pre-existing
-freestanding-libc issue (see `Docs/Others/TODO_OS_Refactor.md` §8).
+and tested in QEMU). Pass `ARCH=arm64` to build for **AArch64**; arm64 boots to
+the desktop in QEMU and has UEFI, SMP, GIC, MMU, virtio and Linux-ABI support.
 
 Most of the code has been written with the help of AI coding tools.
 
@@ -21,11 +20,11 @@ Most of the code has been written with the help of AI coding tools.
 
 | Component | Description |
 |---|---|
-| **Target** | x86-64 (Long Mode); arm64 (AArch64), in progress |
+| **Target** | x86-64 (Long Mode); arm64 (AArch64) |
 | **Boot** | UEFI via EDK2 (both arches) → boot manager → ELF64 kernel; legacy BIOS on x86-64 |
 | **Kernel model** | Monolithic, with loadable driver modules (PIC ELF shared objects) |
 | **Memory** | 4-level paging, bitmap PMM, kernel heap, DMA allocator, KASLR |
-| **Filesystem** | Prefix-mounted VFS → FAT32 (read/write), exFAT (read-only), ISO9660 (read-only), UDF (read-only), plus DevFS/TmpFS/ProcFS/SysFS; `/etc` is a writable tmpfs overlay over the boot medium |
+| **Filesystem** | Prefix-mounted VFS → FAT32 (read/write), exFAT (read-only), ISO9660/UDF (read-only), ExtFS (read/write), plus DevFS/TmpFS/ProcFS/SysFS; `/etc` is a writable tmpfs overlay over the boot medium |
 | **Process model** | Per-process address space, capability-based, round-robin scheduling |
 | **Syscall ABI** | x86_64 `SYSCALL`/`SYSRET`; arm64 `SVC`. Linux syscall-ABI compat layer for foreign binaries |
 | **IPC** | Ring-buffer message queues (256 B/message, 128 messages/process); AF_UNIX sockets |
@@ -111,15 +110,15 @@ as is (`dd`), and the running system writes to it like any disk
 
 ## Current Feature Set
 
-- Dual-architecture kernel: **x86_64** (Long Mode) and **arm64** (AArch64,
-  in progress), sharing one source tree via an `arch_ops_t` abstraction.
+- Dual-architecture kernel: **x86_64** (Long Mode) and **arm64** (AArch64),
+  sharing one source tree via an `arch_ops_t` abstraction.
 - UEFI boot for both arches (EDK2 loader + boot manager) plus a legacy-BIOS
   path on x86_64; boot-time KASLR.
 - 19-phase instrumented boot sequence with a serial boot profiler.
 - Process manager, per-process address spaces, capability-based security,
   round-robin preemptive scheduling.
 - VFS with longest-prefix mounts: FAT32 (read/write), exFAT (read-only),
-  ISO9660 and UDF (read-only), DevFS, TmpFS, ProcFS, SysFS; `/etc` is a
+  ISO9660 and UDF (read-only), ExtFS (read/write), DevFS, TmpFS, ProcFS, SysFS; `/etc` is a
   writable tmpfs overlay over the boot medium's.
 - Loadable PIC driver modules with runtime unload/reload:
   - Bus: PCI, USB (OHCI/UHCI/EHCI/XHCI) with HID and Mass Storage classes.
@@ -135,11 +134,12 @@ as is (`dd`), and the running system writes to it like any disk
 - IPC via ring-buffer message queues; AF_UNIX sockets.
 - SMP (x86_64: APIC + AP trampoline; arm64: PSCI + GIC).
 - NX paging, kernel `-fstack-protector-strong`, `-fPIE` kernel.
-- Graphical userland: compositing window manager, notification daemon, BusyBox.
+- Graphical userland: login screen, compositing window manager, notification daemon,
+  file manager, desktop entry launchers, X11/Linux application host, BusyBox.
 - POSIX layer in libc (`libc/I_libc`), including `getaddrinfo` backed by a
   DNS stub resolver.
-- Linux syscall-ABI compatibility layer (`Kernel/Compat/Linux/`) for running
-  `EI_OSABI == ELFOSABI_LINUX` binaries.
+- Linux syscall-ABI compatibility layer (`Kernel/Source/Compat/Linux/`) for x86_64,
+  i386, and AArch64 Linux binaries, plus a user-mode translator for foreign CPUs.
 - Berkeley socket API, pthreads, and a large POSIX surface in userland.
 - Helper userland libraries: FreeType, stb_truetype, stb_image, an XML
   parser for UI layouts.
@@ -148,9 +148,6 @@ as is (`dd`), and the running system writes to it like any disk
 
 - Verified operation is QEMU-centric (x86_64: OVMF; arm64: AAVMF). Physical
   hardware is not guaranteed.
-- The **arm64** kernel does not currently link (`__trunctfdf2` undefined,
-  from `vsnprintf`'s `long double` path — a pre-existing freestanding-libc
-  bug, not arm64-specific logic).
 - exFAT is **read-only**.
 - No automated test suite is committed. `Docs/Architecture/CI_CD.md` describes
   intended GitHub Actions workflows; the `.github/` directory is not currently
@@ -158,7 +155,7 @@ as is (`dd`), and the running system writes to it like any disk
 
 ## Error and Status Contract
 
-- Kernel subsystems return `os_status_t` (`Kernel/include/kernel/status.h`);
+- Kernel subsystems return `os_status_t` (`Kernel/Source/include/kernel/status.h`);
   negative values are errors.
 - Userland wrappers expose `os_errno` with status-to-errno conversion.
 - Some older VFS/driver APIs still return `bool`; the migration to `os_status_t`

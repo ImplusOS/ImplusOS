@@ -1,6 +1,6 @@
 # AGENTS.md — ImplusOS Project Guide
 
-*Last reviewed: 2026-08-29. Kept in sync with `CLAUDE.md` / `GEMINI.md`.*
+*Last reviewed: 2026-12-12. Kept in sync with `CLAUDE.md` / `GEMINI.md`.*
 
 ## Project Overview
 
@@ -10,10 +10,8 @@ C library, and userland applications that reach the kernel through an
 architecture-specific trap ABI.
 
 - **Architectures**: `x86_64` (Long Mode) — primary, regularly booted in QEMU —
-  and `arm64` (AArch64) — in progress. The default build target is `x86_64`;
-  pass `ARCH=arm64` to target AArch64. The arm64 kernel link is currently
-  blocked by a pre-existing freestanding-libc issue (`__trunctfdf2` from
-  `vsnprintf`'s `long double` path); see `Docs/Others/TODO_OS_Refactor.md` §8.
+  and `arm64` (AArch64) — boots to the desktop in QEMU. The default build target
+  is `x86_64`; pass `ARCH=arm64` to target AArch64.
 - **Boot paths**: UEFI (both architectures, EDK2-based loader + boot manager)
   and legacy BIOS (x86_64 only).
 - Development is expected to happen in an interactive Linux environment; builds
@@ -146,7 +144,7 @@ once to produce the EFI binaries).
 - `Build/$(ARCH)/Userland/<app>/<name>.ELF` — apps
 - `Image/ImplusOS-$(ARCH)-InstallMedia.img`, `Image/ImplusOS-$(ARCH)-LiveCD.img`
 
-### Compiler / Linker Flags (`Kernel/config/arch.mk`, top-level `Makefile`)
+### Compiler / Linker Flags (`Kernel/Source/config/arch.mk`, top-level `Makefile`)
 
 - **Kernel**: `x86_64-elf-gcc -ffreestanding -fstack-protector-strong -fPIE
   -fno-plt -fno-builtin -nostdlib -nostartfiles -nodefaultlibs -mcmodel=small
@@ -155,7 +153,7 @@ once to produce the EFI binaries).
 - **Kernel link**: `x86_64-elf-ld -nostdlib --build-id=none -e kernel_main -pie
   --no-dynamic-linker -T Arch/x86_64/linker/linker.ld --gc-sections`
 - **Userland**: freestanding, `-mcmodel=large -mno-red-zone` (x86_64) /
-  `-mstrict-align -mno-outline-atomics` (arm64); linked with `Userland/Userland.ld`,
+  `-mstrict-align -mno-outline-atomics` (arm64); linked with `Userland/Source/Userland.ld`,
   entry `_start`.
 - **Driver modules**: `-fPIC -shared`; each `Makefile` is just `include ../../module.mk`.
 - **Warnings**: `-Wall -Wextra -Wtype-limits -Wconversion -Wsign-conversion -Wshadow`.
@@ -166,7 +164,7 @@ once to produce the EFI binaries).
 
 ### Kernel
 
-- **Entry point**: `kernel_main()` in `Kernel/Core/kernel_main.c` gets onto a
+- **Entry point**: `kernel_main()` in `Kernel/Source/Core/kernel_main.c` gets onto a
   known-good stack, then `kernel_main_after_stack_switch()` runs the
   **19 instrumented boot phases** (`boot_profile_begin/end`, dumped over serial).
   Canonical list: `Docs/Architecture/Boot_Sequence.md`. Summary order:
@@ -174,23 +172,22 @@ once to produce the EFI binaries).
   driver_module_load → driver_module_critical → input_init → disk_io_init →
   fs_init → display_init → process_manager → kernel_services → userland_elf →
   driver_module_deferred → audio_network_init`.
-- **Arch abstraction**: `arch_ops_t` (`Kernel/include/interfaces/arch_ops.h`)
+- **Arch abstraction**: `arch_ops_t` (`Kernel/Source/include/interfaces/arch_ops.h`)
   hides x86_64/arm64 differences (`init_cpu_tables`, `get_timer_hal`,
   `virtualization_init`, `enter_user_mode`, ...). `kernel_main.c` has no
   `#ifdef PLATFORM_*` branches left for phase selection.
 - **Syscall ABI**: x86_64 `SYSCALL`/`SYSRET` (num in `RAX`; args `RDI, RSI, RDX,
   R10, R8, R9`); arm64 `SVC #0` (num in `X8`; args `X0`–`X5`). Numbers in
-  `Kernel/Core/syscall/Syscall_Main.h`; dispatch in `Syscall_Dispatch.c`.
-- **Foreign ABIs**: `Kernel/Compat/` registers per-ABI syscall-number
-  translators via `compat_registry`. `Kernel/Compat/Linux/` implements the Linux
-  x86_64 ABI; a binary is routed there when `ELF_Loader.c` sees
-  `EI_OSABI == ELFOSABI_LINUX`. `Syscall_Dispatch.c` contains no ABI-specific
-  identifiers.
+  `Kernel/Source/Core/syscall/Syscall_Main.h`; dispatch in `Syscall_Dispatch.c`.
+- **Foreign ABIs**: `Kernel/Source/Compat/` registers per-ABI syscall-number
+  translators via `compat_registry`. `Kernel/Source/Compat/Linux/` implements
+  the Linux x86_64, i386, and AArch64 front ends. Linux binaries for the other
+  CPU run through `Userland/Application/Translator/`.
 - **Error model**: kernel subsystems return `os_status_t` (int64_t); negative =
   error, mapping to errno via `os_status_to_errno()`. See
-  `Kernel/include/kernel/status.h`. (Some older VFS/driver APIs still return
+  `Kernel/Source/include/kernel/status.h`. (Some older VFS/driver APIs still return
   `bool`; migration to `os_status_t` is incremental — `TODO_OS_Refactor.md` §7.)
-- **Configuration**: compile-time `#define`s in `Kernel/include/kernel/config.h`.
+- **Configuration**: compile-time `#define`s in `Kernel/Source/include/kernel/config.h`.
 - **No device/service policy in the kernel**: no RTC code (`CLOCK_REALTIME`
   starts from UEFI `GetTime()` passed in `BOOT_INFO.BootWallClock` and
   re-bases on the first `DEVICE_TYPE_RTC` module, `Drivers/RTC/CMOS` on a PC),
@@ -204,21 +201,21 @@ once to produce the EFI binaries).
   capability bitmask, round-robin scheduling with timer preemption.
 - **Hardening**: `-fstack-protector-strong` in the kernel; `__stack_chk_guard`
   reseeded twice at boot from RDTSC / `CNTVCT_EL0`
-  (`Kernel/Core/hardening/StackProtector.c`). KASLR RNG in the boot manager.
+  (`Kernel/Source/Core/hardening/StackProtector.c`). KASLR RNG in the boot manager.
 - **IPC**: ring-buffer message queues, 256 bytes/message,
-  128 messages/process (`Kernel/IPC/IPC_Main.h`).
+  128 messages/process (`Kernel/Source/IPC/IPC_Main.h`).
 - **Driver modules**: PIC ELF shared objects. The kernel hands each a
   `driver_binary_t` vtable; the module exports `driver_module_init()` returning a
   `driver_module_descriptor_t`. Kernel-resident glue (bus gateways, VFS bridges)
-  lives in `Kernel/Drivers/Module/`. See `Docs/Architecture/Driver_Module_Guide.md`.
+  lives in `Kernel/Source/Drivers/Module/`. See `Docs/Architecture/Driver_Module_Guide.md`.
 
-### Kernel Configuration (`Kernel/include/kernel/config.h`, current defaults)
+### Kernel Configuration (`Kernel/Source/include/kernel/config.h`, current defaults)
 
 | Macro | Default | Notes |
 |---|---|---|
-| `OS_CONFIG_PROCESS_MAX_COUNT` | 256 | range 1–256 |
-| `OS_CONFIG_FILE_MAX_FD` | 256 | per process, range 4–256 |
-| `OS_CONFIG_FILE_MAX_DIR_HANDLE` | 256 | per process, range 4–256 |
+| `OS_CONFIG_PROCESS_MAX_COUNT` | 1024 | tasks (threads included), range 1–1024 |
+| `OS_CONFIG_FILE_MAX_FD` | 8192 | system-wide fd table, range 4–16384 |
+| `OS_CONFIG_FILE_MAX_DIR_HANDLE` | 192 | range 4–256 |
 | `OS_CONFIG_SMP_MAX_CPUS` | 16 | |
 | `OS_CONFIG_SMP_ENABLED` | 1 | |
 | `OS_CONFIG_DRIVER_MODULE_MAX_COUNT` | 64 | |
@@ -226,32 +223,34 @@ once to produce the EFI binaries).
 | `OS_CONFIG_PENDING_SIGNAL_MAX_PER_PROCESS` | 32 | |
 | `OS_CONFIG_LOG_FILE_MAX_BYTES` | 512 KiB | |
 | `OS_CONFIG_BOOT_FADE` | 0 | fade-to-black transition disabled |
+| `KERNEL_COW_FORK` | 1 | copy-on-write fork on both architectures |
 | `OS_CONFIG_NET_IPV4_ADDR` / `MASK` / `GATEWAY` | 10.0.2.15 / 255.255.255.0 / 10.0.2.2 | QEMU user-net defaults |
 
-### Process Capabilities (`Kernel/Core/process/ProcessManager.h`)
+### Process Capabilities (`Kernel/Source/Core/process/ProcessManager.h`)
 
 `SERIAL`, `PROCESS`, `FILE`, `MEMORY`, `INPUT`, `SIGNAL`, `IPC`, `NETWORK`,
 `DISPLAY` (bits 0–8). `PROCESS_CAP_DEFAULT_MASK` grants all of them.
 
 ### Userland
 
-- **Init process**: `Userland/Userland.c` (`_start`) — renders the boot screen,
-  spawns `com.ImplusOS.windowmanager`, waits for it to register, then spawns
-  `com.ImplusOS.sysnotif`, then idles.
+- **Init process**: `Userland/Source/Userland.c` (`_start`) — renders the boot screen,
+  then spawns `com.ImplusOS.loginui`, which owns the login/session flow and starts
+  the window manager and notification services.
 - **Applications** (`Userland/Application/`, reverse-domain names): the window
   manager (`com.ImplusOS.windowmanager` — compositor, decorations, scene graph,
-  theme, IPC input routing), the notification daemon (`com.ImplusOS.sysnotif`), the DHCP client
+  theme, IPC input routing), the login screen (`com.ImplusOS.loginui`), the file manager
+  (`com.ImplusOS.filemanager`), the notification daemon (`com.ImplusOS.sysnotif`), the DHCP client
   (`com.ImplusOS.dhcpclient`, started first by init: leases the address and
   writes `/etc/resolv.conf`, `/etc/hosts`, `/run/dhcp/lease`),
-  and `BusyBox`. Each has its own `Makefile` that pulls in `Userland/AppCommon.mk`.
+  and `BusyBox`. Each has its own `Makefile` that pulls in `Userland/Source/AppCommon.mk`.
   The window manager's launcher list is `.../windowmanager/Resource/Apps/apps.list`.
 - **POSIX layer**: `libc/I_libc/Source/src/posix.c` maps native syscalls to
   POSIX (open/read/write/fork/exec/socket/pthread/...). Name lookup goes through
   `getaddrinfo()`/`gethostbyname()`, backed by the DNS stub resolver in
   `libc/I_libc/Source/src/resolv.c` (UDP, TCP fallback on truncation, TTL
   cache; the server is the first `nameserver` of `/etc/resolv.conf`). Applications resolve names only through `<netdb.h>`.
-- **Syscall wrappers**: `Userland/API/*.h` call `Userland/Syscalls.c`, which
-  dispatches to `libc/I_libc/src/sys/$(ARCH)/hal_syscall.c`.
+- **Syscall wrappers**: `Userland/API/*.h` call `Userland/Source/Syscalls.c`, which
+  dispatches to `libc/I_libc/Source/src/sys/$(ARCH)/hal_syscall.c`.
 
 ### Memory Layout (User-Space, x86_64)
 
@@ -261,7 +260,7 @@ once to produce the EFI binaries).
 | Heap | `0x4100000000` | `0x47E0000000` |
 | Stack | `0x47E0000000` | `0x4800000000` (32 MiB) |
 
-arm64 uses different bases (see `Kernel/Arch/arm64/linker/linker.ld`).
+arm64 uses different bases (see `Kernel/Source/Arch/arm64/linker/linker.ld`).
 
 ## Coding Conventions
 
@@ -287,18 +286,18 @@ arm64 uses different bases (see `Kernel/Arch/arm64/linker/linker.ld`).
 
 | File | Purpose |
 |---|---|
-| `Kernel/Core/kernel_main.c` | Kernel entry + 19-phase init sequence |
-| `Kernel/include/interfaces/arch_ops.h` | x86_64/arm64 abstraction vtable |
-| `Kernel/Core/syscall/Syscall_Main.h` | All native syscall numbers |
-| `Kernel/Core/syscall/Syscall_Dispatch.c` | Native syscall dispatch (giant switch) |
-| `Kernel/Compat/Linux/Syscall_LinuxCompat.c` | Linux syscall-ABI translation table |
-| `Kernel/include/kernel/config.h` | Compile-time kernel configuration |
-| `Kernel/include/kernel/status.h` | `os_status_t` codes + errno mapping |
-| `Kernel/include/kernel/interfaces/vfs_types.h` | `vfs_driver_t` contract |
-| `Kernel/Drivers/Module/DriverBinary.h` | Driver module API vtable |
-| `Kernel/Core/process/ProcessManager.h` | Process API + capabilities |
-| `Userland/Userland.c` | Init process |
+| `Kernel/Source/Core/kernel_main.c` | Kernel entry + 19-phase init sequence |
+| `Kernel/Source/include/interfaces/arch_ops.h` | x86_64/arm64 abstraction vtable |
+| `Kernel/Source/Core/syscall/Syscall_Main.h` | All native syscall numbers |
+| `Kernel/Source/Core/syscall/Syscall_Dispatch.c` | Native syscall dispatch (giant switch) |
+| `Kernel/Source/Compat/Linux/Syscall_LinuxCompat.c` | Linux syscall-ABI translation table |
+| `Kernel/Source/include/kernel/config.h` | Compile-time kernel configuration |
+| `Kernel/Source/include/kernel/status.h` | `os_status_t` codes + errno mapping |
+| `Kernel/Source/include/kernel/interfaces/vfs_types.h` | `vfs_driver_t` contract |
+| `Kernel/Source/Drivers/Module/DriverBinary.h` | Driver module API vtable |
+| `Kernel/Source/Core/process/ProcessManager.h` | Process API + capabilities |
+| `Userland/Source/Userland.c` | Init process |
 | `libc/I_libc/Source/src/posix.c` | POSIX layer (incl. `getaddrinfo`) |
-| `Kernel/config/arch.mk` | Per-architecture compiler/linker flags |
+| `Kernel/Source/config/arch.mk` | Per-architecture compiler/linker flags |
 | `Docs/Architecture/Boot_Sequence.md` | Canonical boot-phase reference |
 | `Docs/Others/TODO_OS_Refactor.md` | Repo-wide refactor plan + status |
