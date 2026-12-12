@@ -120,7 +120,19 @@ IMAGE_STAGE_DIR := $(BUILD_DIR)/IMAGE_ROOT
 # IMAGE_CLUSTER_SECTORS=8 is 4 KiB clusters (Microsoft's FAT32 default up to
 # 8 GiB); the kernel driver handles up to 64 KiB, firmware FAT drivers up to
 # 32 KiB.
-IMAGE_FREE_MB ?= 256
+#
+# The free space is where the users' folders (/home/<user>) live: browser
+# profiles, Discord's ~0.5 GiB install and a Wine prefix of ~1 GiB, which
+# used to sit in tmpfs. The disk file is sparse, so the space costs nothing
+# on the host until the guest writes it. The arm64 image also carries Steam
+# (1.7 GiB once its client has updated, next to the prefix), which left under
+# 1 GiB of 4; it is a virtual machine's disk, while the x86_64 one still has
+# to fit a USB stick.
+ifeq ($(ARCH),arm64)
+IMAGE_FREE_MB ?= 8192
+else
+IMAGE_FREE_MB ?= 4096
+endif
 IMAGE_CLUSTER_SECTORS ?= 8
 
 # $(call MASTER_FAT_IMAGE,<output-image>,<staging-dir>)
@@ -426,7 +438,8 @@ USERLAND_APP_C_SRCS := \
 	Userland/API/Source/UI.c \
 	Userland/API/Source/XSession.c \
 	Userland/API/Source/X11Wire.c \
-	Userland/API/Source/LinuxEnv.c
+	Userland/API/Source/LinuxEnv.c \
+	Userland/API/Source/Session.c
 
 # Syscalls.c keeps its OLD object-output path (Userland/Syscalls.o) since
 # Userland/Source's AppCommon.mk (COMMON_OBJS) already hard-codes it -- only
@@ -513,7 +526,8 @@ kernel:
 app_build: vendor_libs $(USERLAND_INIT_OBJS) $(BUILD_DIR)/Userland/API/UI.o \
 	$(BUILD_DIR)/Userland/API/XSession.o $(BUILD_DIR)/Userland/API/X11Wire.o \
 	$(BUILD_DIR)/Userland/API/Theme.o \
-	$(BUILD_DIR)/Userland/API/LinuxEnv.o
+	$(BUILD_DIR)/Userland/API/LinuxEnv.o \
+	$(BUILD_DIR)/Userland/API/Session.o
 	@set -e; \
 	for dir in $(APP_DIRS); do \
 			$(MAKE) -C $$dir \

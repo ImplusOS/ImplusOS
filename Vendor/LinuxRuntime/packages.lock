@@ -6,6 +6,7 @@ adwaita-icon-theme	48.1-1	https://snapshot.debian.org/archive/debian/20250901T00
 dash	0.5.12-12	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/d/dash/dash_0.5.12-12_amd64.deb	a8902cb6d8650134764a25fb80aec8589d858ef71ece1680a62e84816c37bb04
 fastfetch	2.40.4+dfsg-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/f/fastfetch/fastfetch_2.40.4+dfsg-1_amd64.deb	bcb27d235d2a44b18a44345b5667d382d945891fd3d1b53b1d8bc4e003c32f44
 fonts-dejavu-core	2.37-8	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/f/fonts-dejavu/fonts-dejavu-core_2.37-8_all.deb	86635b3d25b3655fc11cb3ecc3af59f0bf19643b02b94f2de48bd10253cdba12
+fonts-liberation	1:2.1.5-3	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/f/fonts-liberation/fonts-liberation_2.1.5-3_all.deb	3d5c47480067b9615f6bf9b0eda6eefcab9d837af609827015445e8e759b5b8c
 fonts-noto-cjk	1:20240730+repack1-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/f/fonts-noto-cjk/fonts-noto-cjk_20240730+repack1-1_all.deb	f5dc28a754e17327d99f0a612134d92c8dd6187314ae967cb77f25df60860139
 fonts-wine	10.0~repack-6	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/w/wine/fonts-wine_10.0~repack-6_all.deb	23ea26a992ed7b4577334441c14b2e4b0d95966fbcf87167adfb57f73b29d8d4
 gsettings-desktop-schemas	48.0-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/g/gsettings-desktop-schemas/gsettings-desktop-schemas_48.0-1_all.deb	151133be02bff0bff4c860260a3418378821fad8c5d11133f588d4de760797a5

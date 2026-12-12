@@ -21,6 +21,8 @@ wine64
 wine64-preloader
 libwine
 fonts-wine
+# Arial / Times New Roman / Courier New for Windows programs (stage-wine.sh).
+fonts-liberation
 libavcodec61
 libavformat61
 libavutil59

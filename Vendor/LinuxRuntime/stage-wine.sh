@@ -21,7 +21,7 @@ mkdir -p "$UNION"
 # The package names are intentionally explicit. If a newly resolved lockfile
 # forgot one of them, failing here is preferable to producing an image where
 # /usr/bin/wine exists but silently cannot find wineserver or ntdll.dll.
-for pkg in wine wine64 wine64-preloader libwine fonts-wine; do
+for pkg in wine wine64 wine64-preloader libwine fonts-wine fonts-liberation; do
 	[ -d "$EX/$pkg" ] || die "$pkg is not staged; add it to packages.seed.txt and rerun 'make -C Vendor/LinuxRuntime resolve fetch'"
 	cp -a "$EX/$pkg/." "$UNION/"
 done
@@ -118,6 +118,46 @@ lfanew=$(od -An -t u4 -j 60 -N 4 "$ZLIB_DLL" | tr -d ' ')
 [ "$lfanew" -ge 96 ] || die "zlib1.dll: PE header at $lfanew leaves no DOS stub to sign"
 install -m 0644 "$ZLIB_DLL" "$ZLIB_OUT"
 printf 'Wine builtin DLL\0' | dd of="$ZLIB_OUT" bs=1 seek=64 conv=notrunc status=none
+
+# ---- fonts every Windows program expects ------------------------------------
+# Wine brings Tahoma and a few bitmap faces, but no Arial, Times New Roman,
+# Courier New, Segoe UI or Microsoft Sans Serif. GDI copes; a program that
+# carries its own Chromium does not. While a web font is still loading, Blink
+# asks DirectWrite for one of exactly those families as a last resort, and
+# when none exists it marks the web font itself as failed -- Steam's client
+# came up with every label and button blank that way.
+#
+# So: the Liberation fonts (same metrics as the three classic families), in
+# Wine's own font directory, which keeps them out of the Linux programs'
+# fontconfig, and the Windows names mapped onto what the image has through
+# HKCU\Software\Wine\Fonts\Replacements, the key both win32u and dwrite read.
+# The mapping goes into wine.inf's [Fonts] section, which wineboot applies to
+# every prefix it creates or updates. Flag 2 (FLG_ADDREG_NOCLOBBER) leaves a
+# value the user has set alone; a family that is really installed always wins
+# over its replacement.
+install -m 0644 "$UNION"/usr/share/fonts/truetype/liberation/Liberation*.ttf \
+	"$STAGE_DIR/usr/share/wine/fonts/"
+WINE_INF="$STAGE_DIR/usr/share/wine/wine.inf"
+[ "$(grep -c '^\[Fonts\]$' "$WINE_INF")" -eq 1 ] || die "wine.inf has no single [Fonts] section"
+awk '
+	function map(to, names,   n, i, a) {
+		n = split(names, a, ",")
+		for (i = 1; i <= n; i++)
+			printf "HKCU,Software\\Wine\\Fonts\\Replacements,\"%s\",2,\"%s\"\n", a[i], to
+	}
+	{ print }
+	$0 == "[Fonts]" {
+		map("Liberation Sans", "Arial,Helvetica,Microsoft Sans Serif,Segoe UI,Calibri")
+		map("Liberation Serif", "Times New Roman,Cambria")
+		map("Liberation Mono", "Courier New,Consolas")
+		map("DejaVu Sans", "Verdana")
+		map("DejaVu Serif", "Georgia")
+		map("Noto Sans CJK JP", "MS UI Gothic,MS PGothic,Meiryo,Meiryo UI,Yu Gothic,Yu Gothic UI")
+		map("Noto Sans Mono CJK JP", "MS Gothic")
+		map("Noto Serif CJK JP", "MS Mincho,MS PMincho,Yu Mincho")
+	}
+' "$WINE_INF" > "$W/wine.inf"
+install -m 0644 "$W/wine.inf" "$WINE_INF"
 
 # ---- the 32-bit half (WoW64) ------------------------------------------------
 # Wine 10's 64-bit loader runs a 32-bit program itself, in its "wow64 mode":

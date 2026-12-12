@@ -165,6 +165,7 @@ the `CLANGDWARF` toolchain (`EDK2_TOOLCHAIN=`, `EDK2_TARGET=RELEASE`).
 | `make image_livecd ARCH=arm64 LINUX_RUNTIME_TRANSLATED=0` | arm64 image without the (translated) x86_64 Linux runtime |
 | `make run_uefi_usb` | Boot the LiveCD image in QEMU via UEFI, as a USB disk |
 | `make run_uefi_disk` | Boot the LiveCD image in QEMU via UEFI, as a SATA (x86_64) / virtio-blk (arm64) disk; `run_uefi_cdrom` is an alias |
+| `make image_livecd IMAGE_FREE_MB=16384` | Free space left on the image's volume, where `/home` (browser profiles, the Wine prefix, Steam and its games) lives; default 8192 on arm64, 4096 on x86_64. The file is sparse |
 | `make verify_image` | Check the image's GPT and FAT32 (`Tools/fat_image.py verify`) |
 | `make run_bios_cdrom` | Legacy BIOS boot (x86_64 only); the FAT32 image is UEFI-only, so SeaBIOS finds nothing to boot |
 | `make run_uefi_disk QEMU_GPU=virgl` | Same, with a virtio-gpu-gl device: Xorg/glamor and Chromium render on the host GPU (see `Docs/Others/TODO_Chromium_LinuxABI.md` §16) |
@@ -274,7 +275,7 @@ its root filesystem; `/Kernel.log` lives there, capped at
 | Macro | Default | Notes |
 |---|---|---|
 | `OS_CONFIG_PROCESS_MAX_COUNT` | 1024 | tasks (every thread takes a slot), range 1–1024 |
-| `OS_CONFIG_FILE_MAX_FD` | 2048 | system-wide (global) fd table, range 4–4096. 512–1023 is skipped (inet 512–767, AF_UNIX 768–1023); numbers ≥1024 go only to Linux-ABI processes, which see per-process numbers (`Compat/Linux/Linux_FdTable.c`). AF_UNIX has 768 more endpoints at 0x8000+ for Linux-ABI processes (`UNIX_SOCK_MAX` 1024, `IPC/UnixSocket.h`), and inet 768 more sockets at 0x9000+ (`SOCKET_TABLE_SIZE` 1024, `Core/syscall/Syscall_Socket.h`) |
+| `OS_CONFIG_FILE_MAX_FD` | 8192 | system-wide (global) fd table, range 4–16384. 512–1023 is skipped (inet 512–767, AF_UNIX 768–1023); Linux-ABI processes get numbers ≥1024 and native programs 0–511, so neither can use up the other's; Linux programs see per-process numbers (`Compat/Linux/Linux_FdTable.c`). AF_UNIX has 768 more endpoints at 0x8000+ for Linux-ABI processes (`UNIX_SOCK_MAX` 1024, `IPC/UnixSocket.h`), and inet 768 more sockets at 0x9000+ (`SOCKET_TABLE_SIZE` 1024, `Core/syscall/Syscall_Socket.h`) |
 | `OS_CONFIG_FILE_MAX_DIR_HANDLE` | 192 | range 4–256 |
 | `OS_CONFIG_SMP_MAX_CPUS` | 16 | |
 | `OS_CONFIG_SMP_ENABLED` | 1 | |
@@ -301,17 +302,25 @@ its root filesystem; `/Kernel.log` lives there, capped at
   screen, then spawns `com.ImplusOS.loginui`, which owns the
   rest of the session (falls back to launching the window manager directly if
   the login app is missing from the image).
-- **Login screen**: `com.ImplusOS.loginui` — graphical, drawn straight to the
-  framebuffer before the WM exists. Paints the WM wallpaper, lists users
-  (icon + name) bottom-left with per-row hit-testing and no panel behind the
-  section, shows a create-user form when the store is empty. Credential store
-  is entirely userland: `/var/System/users.db` (writable tmpfs), one
-  `name:salt_hex:hash_hex` line per user, hash = PBKDF2-HMAC-SHA256 via
-  `Library/Crypto`. uid = 1000 + record index; the chosen session is written
-  to `/run/session.user` + `/run/session.uid`. Optional unattended login via
-  `/var/System/autologin` or the shipped `Resource/autologin.conf` seed
-  (`name` or `name:password`; disabled by default). On success it starts the
-  window-manager session and stays resident as the session leader.
+- **Login screen**: `com.ImplusOS.loginui` — drawn straight to the
+  framebuffer before the WM exists, with the WM's own rasteriser, FreeType
+  font code, icons and theme compiled in (`WM_Raster.c`, `WM_Font.c`,
+  `WM_Icons.c`, `WM_Theme.c`), so it looks like the desktop: wallpaper,
+  taskbar (logo, power menu, clock) and a WM-framed "サインイン" window
+  (account list + password) or "ユーザーの作成" window. With no account it
+  asks for one first. Accounts persist in `/home/.users.db` on the boot disk
+  (`name:salt_hex:hash_hex`, PBKDF2-HMAC-SHA256 via `Library/Crypto`;
+  per-boot `/var/System/users.db` only if the disk is read-only); uid =
+  1000 + record index. Signing in makes `/home/<name>` (Desktop, Documents,
+  Downloads, ..., XDG dirs), rewrites `/etc/passwd`/`/etc/group` in the
+  overlay, writes `/run/session.{user,uid,home}` and starts the WM session.
+  The rest of the system asks `Userland/API/Source/Session.h`; Linux
+  launchers put HOME/XDG_* there (`linux_env_add_session()`), so browser
+  profiles, Discord, the Wine prefix and downloads live in the user's
+  folder — FAT32 holds their symlinks as "XSym" files. Unattended login:
+  `/var/System/autologin` or `Resource/autologin.conf` (`name` or
+  `name:password`; the shipped file is comments only, so test rigs must
+  provide one).
 - **Applications** (`Userland/Application/`, reverse-domain names): the window
   manager (`com.ImplusOS.windowmanager` — compositor, decorations, scene graph,
   theme, IPC input routing, depth-layered "spatial" wallpaper made by

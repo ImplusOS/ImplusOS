@@ -31,6 +31,7 @@ Linux の動的リンカ・共有ライブラリ閉包・ロケールを **ビ�
 | `fetch.sh` | `packages.lock` の `.deb` を `cache/` へ取得し sha256 照合 |
 | `stage-x11data.sh` | Xlib のロケールデータと misc フォントの `fonts.dir` の配置（後述） |
 | `stage-certs.sh` | `make certdata`。`ca-certificates` の Mozilla 証明書を連結して `/etc/ssl/certs/ca-certificates.crt` を作る（Debian では `update-ca-certificates` がインストール時に生成するファイル）。Wine の crypt32 はここから Windows の Root ストアを作るので、無いと CryptoAPI で TLS を検証する Windows プログラムがすべて失敗する |
+| `stage-wine.sh` | `make winedata`。Wine の PE/Unix モジュール・ラッパー・フォントの配置。Arial / Times New Roman / Courier New と同じ字幅の Liberation（`fonts-liberation`）を Wine 専用の `/usr/share/wine/fonts` に置き、`wine.inf` の `[Fonts]` に Windows のフォント名からの置き換え（`HKCU\Software\Wine\Fonts\Replacements`）を書き足す。これが無いと、Chromium を内蔵した Windows プログラム（Steam など）は画面の文字をひとつも描けない |
 | `packages.certs.lock` | 手でピンした `ca-certificates`。どの ELF もリンクしないので `resolve.sh` の閉包には現れない |
 | `packages.wine32.lock` | 手でピンした `libwine:i386`。32 ビット Windows プログラム（WoW64）用の i386 PE DLL を `stage-wine.sh` が取り出す |
 | `stage.sh` | `cache/*.deb` を展開し `<STAGE>/lib64`・`<STAGE>/usr/lib/...` へ実体コピー（symlink 解決）、`LICENSES/` に copyright 収集、`closure.txt` の全 soname が揃うか自己検査 |
