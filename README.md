@@ -10,6 +10,10 @@ the desktop in QEMU and has UEFI, SMP, GIC, MMU, virtio and Linux-ABI support.
 
 Most of the code has been written with the help of AI coding tools.
 
+Please do not distribute your own LiveCD images as they are. LiveCD images may contain user data, applications, and login / authentication data.
+
+You may distribute customized LiveCD images in accordance with the license.
+
 <p>
   <img width="480" alt="ImplusOS running in QEMU and running Linux Chromium" src="https://github.com/ImplusOS/Docs/blob/9ded82544d5296017aa2e4f82ed364afabc80ea4/Images/Demonstration/Qemu_10.2.1(Debian).png" />
 </p>
