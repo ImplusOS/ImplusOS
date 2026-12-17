@@ -105,7 +105,13 @@ The `run_*` targets boot `Image/ImplusOS-$(ARCH)-LiveCD.img`, so run
 `make image_livecd` first. The image is an ordinary GPT disk with one FAT32
 EFI System Partition holding everything, so it can be written to a USB stick
 as is (`dd`), and the running system writes to it like any disk
-(`QEMU_BOOT_SNAPSHOT=1` keeps the image unchanged under QEMU). Other useful targets: `kernel`, `app_build`,
+(`QEMU_BOOT_SNAPSHOT=1` keeps the image unchanged under QEMU).
+When the target image already exists, `make image` / `make image_livecd`
+update it in place from the existing image: only files whose content changed
+are copied and files that left the tree are removed, while the rest of the
+volume (including `/home`, `Kernel.log` and other data written by the running
+system) is preserved. Use `IMAGE_REBUILD=1` to ignore the existing image and
+build it from scratch. Other useful targets: `kernel`, `app_build`,
 `driver_build`, `driver_stage`, `recovery_build`, `vendor_libs`,
 `edk2_bootloader`, `edk2_bootmanager`.
 

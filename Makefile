@@ -117,6 +117,12 @@ IMAGE_STAGE_DIR := $(BUILD_DIR)/IMAGE_ROOT
 # differ only in case, characters FAT does not allow. mcopy follows symbolic
 # links, so a link in the tree becomes a copy of its target.
 #
+# When the target image already exists, fat_image.py updates it in place
+# from the existing image: only files whose content changed are copied (and
+# files that left the tree are removed), while the rest of the volume,
+# including /home and Kernel.log written by the running system, is kept.
+# IMAGE_REBUILD=1 ignores the existing image and builds it from scratch.
+#
 # IMAGE_CLUSTER_SECTORS=8 is 4 KiB clusters (Microsoft's FAT32 default up to
 # 8 GiB); the kernel driver handles up to 64 KiB, firmware FAT drivers up to
 # 32 KiB.
@@ -136,8 +142,10 @@ endif
 IMAGE_CLUSTER_SECTORS ?= 8
 
 # $(call MASTER_FAT_IMAGE,<output-image>,<staging-dir>)
+# IMAGE_REBUILD=1 forces a fresh image instead of a differential update.
 define MASTER_FAT_IMAGE
 	python3 -I $(CURDIR)/Tools/fat_image.py build \
+		$(if $(filter 1,$(IMAGE_REBUILD)),--rebuild,) \
 		--free-mb $(IMAGE_FREE_MB) \
 		--cluster-sectors $(IMAGE_CLUSTER_SECTORS) \
 		--label IMPLUSOS \
@@ -702,7 +710,7 @@ install_payload: all linux_runtime_stage
 
 image: install_payload recovery_build
 	@mkdir -p $(IMAGE_DIR)
-	@rm -rf $(IMAGE) $(LEGACY_IMAGE_LEFTOVERS) $(IMAGE_STAGE_DIR)
+	@rm -rf $(LEGACY_IMAGE_LEFTOVERS) $(IMAGE_STAGE_DIR)
 	@mkdir -p \
 		$(IMAGE_STAGE_DIR)/EFI/BOOT \
 		$(IMAGE_STAGE_DIR)/Recovery \
@@ -725,7 +733,7 @@ image: install_payload recovery_build
 
 image_livecd: all linux_runtime_stage
 	@mkdir -p $(IMAGE_DIR)
-	@rm -rf $(LIVECD_IMAGE) $(LEGACY_IMAGE_LEFTOVERS) $(IMAGE_STAGE_DIR)
+	@rm -rf $(LEGACY_IMAGE_LEFTOVERS) $(IMAGE_STAGE_DIR)
 	@# mnt/: an empty directory, so / lists the place the ext2/3/4 driver
 	@# mounts its volumes (/mnt/<label>; the VFS serves /mnt from the driver).
 	@mkdir -p \

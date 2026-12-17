@@ -25,7 +25,7 @@ brew install x86_64-elf-gcc x86_64-elf-binutils aarch64-elf-gcc aarch64-elf-binu
 make                 # full build for ARCH (default x86_64)
 make ARCH=arm64      # build for AArch64
 make image           # install media, GPT + FAT32 disk image -> Image/ImplusOS-$(ARCH)-InstallMedia.img
-make image_livecd    # LiveCD, GPT + FAT32 disk image        -> Image/ImplusOS-$(ARCH)-LiveCD.img
+make image_livecd    # LiveCD, GPT + FAT32 disk image        -> Image/ImplusOS-$(ARCH)-LiveCD.img (updates in place if it exists; IMAGE_REBUILD=1 forces a fresh build)
 make run_uefi_usb    # boot LiveCD in QEMU, UEFI, USB disk
 make run_uefi_disk   # boot LiveCD in QEMU, UEFI, SATA/virtio-blk disk (run_uefi_cdrom: alias)
 make verify_image    # check the image's GPT + FAT32 (Tools/fat_image.py verify)

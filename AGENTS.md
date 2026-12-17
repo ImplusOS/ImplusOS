@@ -123,7 +123,7 @@ the `CLANGDWARF` toolchain (`EDK2_TOOLCHAIN=`, `EDK2_TARGET=RELEASE`).
 | `make recovery_build` | Build the recovery-environment init |
 | `make vendor_libs` | Build the vendored library (freetype) |
 | `make image` | Build the install media (`Image/ImplusOS-$(ARCH)-InstallMedia.img`): a GPT disk image with one FAT32 ESP holding the whole tree, made by `Tools/fat_image.py` (mtools) |
-| `make image_livecd` | Build the LiveCD (`Image/ImplusOS-$(ARCH)-LiveCD.img`), the same kind of FAT32 disk image |
+| `make image_livecd` | Build the LiveCD (`Image/ImplusOS-$(ARCH)-LiveCD.img`), the same kind of FAT32 disk image. If the target image exists, `fat_image.py` updates it in place differentially from that image (only changed files copied/removed; user data and `Kernel.log` preserved); `IMAGE_REBUILD=1` forces a fresh image |
 | `make run_uefi_usb` | Boot the LiveCD image in QEMU via UEFI, as a USB disk |
 | `make run_uefi_disk` | Boot the LiveCD image in QEMU via UEFI, as a SATA (x86_64) / virtio-blk (arm64) disk; `run_uefi_cdrom` is an alias |
 | `make verify_image` | Check the image's GPT and FAT32 (`Tools/fat_image.py verify`) |

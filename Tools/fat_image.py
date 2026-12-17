@@ -17,23 +17,30 @@ it as its root filesystem (Kernel/Source/Drivers/FileSystem/FAT32).  There is
 no ISO9660/UDF volume and no El Torito boot catalog any more, so the image
 cannot be burnt to an optical disc.
 
-How it is built
----------------
+How it is built / updated
+-------------------------
   1. the staging tree is scanned and checked against what FAT32 can hold
-     (file size, name characters, names that differ only in case, ...), and
-     the partition is sized from it: every file rounded up to whole
-     clusters, every directory's entries (long-name slots included), the FAT
-     itself, plus --free-mb of free space;
-  2. the disk file is created sparse, with a protective MBR and primary and
-     backup GPTs;
+     (file size, name characters, names that differ only in case, ...).  If
+     IMAGE already exists it is updated in place instead: only files whose
+     content differs from the image are copied (mtools), files the previous
+     build owned and that left the tree are removed, and everything else on
+     the volume (user data under /home, Kernel.log, ...) is left untouched.
+     The image root keeps a MANIFEST_NAME manifest of the files/directories
+     the build owns so stale files can be told apart from user data;
+  2. for a fresh image the partition is sized from the tree: every file
+     rounded up to whole clusters, every directory's entries (long-name
+     slots included), the FAT itself, plus --free-mb of free space; the disk
+     file is created sparse, with a protective MBR and primary and backup
+     GPTs;
   3. mtools formats the partition in place (`mformat -i IMG@@OFFSET`) and
      copies the tree into it (`mcopy -s -m`).  mtools follows symbolic links,
      so a link in the tree becomes a copy of its target;
-  4. the result is read back and verified (see below).
+  4. the result is read back and verified (see below).  Pass --rebuild to
+     ignore an existing IMAGE and recreate it from scratch.
 
 Usage
 -----
-    fat_image.py build [--free-mb N] [--size-mb N] [--label L]
+    fat_image.py build [--rebuild] [--free-mb N] [--size-mb N] [--label L]
                        [--cluster-sectors N] [--exclude NAME ...] ROOT IMAGE
     fat_image.py verify [--root ROOT] IMAGE
 
@@ -48,11 +55,14 @@ size.  It exits 1 on any error.
 
 import argparse
 import hashlib
+import json
 import os
+import shutil
 import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import uuid
 import zlib
 
@@ -70,6 +80,14 @@ FAT_EOC = 0x0FFFFFF8
 TYPE_ESP = uuid.UUID("C12A7328-F81F-11D2-BA4B-00A0C93EC93B")
 GUID_NS = uuid.UUID("4b1c9a0e-2f63-4d8e-9a55-0c7d2e6f1b38")
 PART_NAME = "ImplusOS"
+
+# Written to the root of images built/updated by this tool.  It records the
+# files the build owns (size + SHA-256) and the directories it created, so a
+# later update can remove files that left the tree while leaving /home,
+# Kernel.log and anything else the running system wrote alone.
+MANIFEST_NAME = ".implusos-manifest"
+MANIFEST_FORMAT = "implusos-image-manifest"
+MANIFEST_VERSION = 1
 
 # Characters a FAT long name cannot hold (besides control characters).
 LFN_INVALID = set('"*/:<>?\\|')
@@ -289,6 +307,323 @@ def write_gpt(f, total, part_first, part_last, seed):
     return disk_guid
 
 
+# ── update ─────────────────────────────────────────────────────────────────
+
+def open_fat_image(path, mode):
+    """Open an existing ImplusOS image and return (file, Fat32, ESP partition)."""
+    f = open(path, mode)
+    size = f.seek(0, 2)
+    if size % SECTOR:
+        f.close()
+        raise ToolError("%s: file size is not a multiple of 512" % path)
+    total = size // SECTOR
+    f.seek(0)
+    mbr = f.read(SECTOR)
+    if mbr[510:512] != b"\x55\xaa" or \
+            0xEE not in [mbr[446 + 16 * i + 4] for i in range(4)]:
+        f.close()
+        raise ToolError("%s: not a GPT disk image" % path)
+    f.seek(SECTOR)
+    hdr = parse_gpt_header(f.read(SECTOR))
+    if not hdr or hdr["cur"] != 1 or hdr["backup"] != total - 1:
+        f.close()
+        raise ToolError("%s: primary GPT header is invalid" % path)
+    parts, ok = read_partitions(f, hdr)
+    if not ok:
+        f.close()
+        raise ToolError("%s: primary GPT entry array CRC mismatch" % path)
+    esps = [p for p in parts if p["type"] == TYPE_ESP]
+    if not esps:
+        f.close()
+        raise ToolError("%s: no EFI System Partition" % path)
+    part = esps[0]
+    try:
+        fat = Fat32(f, part["first"] * SECTOR,
+                    (part["last"] - part["first"] + 1) * SECTOR)
+        if fat.errs:
+            raise ToolError("; ".join(fat.errs))
+    except Exception:
+        f.close()
+        raise
+    return f, fat, part
+
+
+def read_image_tree(fat):
+    """Map the existing ESP: files -> (first_cluster, size, chain), dirs set."""
+    files, dirs = {}, set()
+    stack = [("", fat.root)]
+    while stack:
+        rel, cluster = stack.pop()
+        dirs.add(rel)
+        seen = set()
+        for name, is_dir, first, fsize in fat.listdir(cluster, rel or "/"):
+            crel = name if rel == "" else rel + "/" + name
+            if name.lower() in seen:
+                fat.errs.append("%s: duplicate name" % crel)
+            seen.add(name.lower())
+            if is_dir:
+                if first < 2:
+                    fat.errs.append("%s: directory without a cluster" % crel)
+                else:
+                    stack.append((crel, first))
+                continue
+            chain = fat.chain(first, crel) if first else []
+            if len(chain) != ceil_div(fsize, fat.cbytes):
+                fat.errs.append("%s: %d bytes but %d clusters"
+                                % (crel, fsize, len(chain)))
+            files[crel] = (first, fsize, chain)
+    if fat.errs:
+        raise ToolError("existing image ESP is damaged:\n  " +
+                        "\n  ".join(fat.errs))
+    return files, dirs
+
+
+def fat_free_clusters(fat):
+    n = 0
+    for i in range(2, min(len(fat.fat), fat.clusters + 2)):
+        if (fat.fat[i] & 0x0FFFFFFF) == 0:
+            n += 1
+    return n
+
+
+def digest_staging(root, files):
+    """Return rel -> (size, sha256) for every regular file of the staging tree."""
+    out = {}
+    for rel in sorted(files):
+        path = os.path.join(root, *rel.split("/"))
+        h = hashlib.sha256()
+        with open(path, "rb") as src:
+            while True:
+                chunk = src.read(1 << 20)
+                if not chunk:
+                    break
+                h.update(chunk)
+        out[rel] = (files[rel], h.hexdigest())
+    return out
+
+
+def build_manifest(dirs, digests):
+    doc = {
+        "format": MANIFEST_FORMAT,
+        "version": MANIFEST_VERSION,
+        "dirs": sorted(d for d in dirs if d),
+        "files": {rel: [digests[rel][0], digests[rel][1]]
+                  for rel in sorted(digests)},
+    }
+    return (json.dumps(doc, sort_keys=True, separators=(",", ":")) +
+            "\n").encode("utf-8")
+
+
+def parse_manifest(raw):
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None, None
+    if not isinstance(doc, dict) or \
+            doc.get("format") != MANIFEST_FORMAT or \
+            doc.get("version") != MANIFEST_VERSION:
+        return None, None
+    files = {}
+    raw_files = doc.get("files")
+    raw_dirs = doc.get("dirs")
+    if not isinstance(raw_files, dict) or not isinstance(raw_dirs, list):
+        return None, None
+    for rel, val in raw_files.items():
+        if not isinstance(rel, str) or not isinstance(val, list) or \
+                len(val) != 2 or not isinstance(val[0], int) or \
+                val[0] < 0 or not isinstance(val[1], str):
+            return None, None
+        files[rel] = (val[0], val[1])
+    dirs = set()
+    for d in raw_dirs:
+        if not isinstance(d, str):
+            return None, None
+        dirs.add(d)
+    return files, dirs
+
+
+def update_image(args, root, out, dirs, files):
+    """Update an existing image in place from the staging tree.
+
+    Only files whose content changed are written; files that the previous
+    build owned and that left the tree are removed.  Everything else on the
+    volume (/home, Kernel.log, ...) stays untouched and keeps its clusters.
+    """
+    if not verify(out, quiet=True):
+        raise ToolError("%s failed verification; rebuild it with --rebuild"
+                        % out)
+    f, fat, part = open_fat_image(out, "r+b")
+    delta_dir = None
+    manifest_tmp = None
+    try:
+        image_files, image_dirs = read_image_tree(fat)
+        mkey = next((rel for rel in image_files
+                     if rel.lower() == MANIFEST_NAME.lower()), None)
+        manifest_raw = None
+        manifest_chain = []
+        manifest_files = manifest_dirs = None
+        if mkey is not None:
+            first, msize, manifest_chain = image_files.pop(mkey)
+            manifest_raw = fat.read_chain(manifest_chain)[:msize]
+            manifest_files, manifest_dirs = parse_manifest(manifest_raw)
+        if any(rel.lower() == MANIFEST_NAME.lower() for rel in files):
+            raise ToolError("staging tree contains the reserved name %s"
+                            % MANIFEST_NAME)
+
+        digests = digest_staging(root, files)
+        changed = []
+        copied_clusters = 0
+        for rel, (size, digest) in digests.items():
+            rec = image_files.get(rel)
+            unchanged = False
+            if rec is not None and rec[1] == size:
+                if manifest_files is not None and rel in manifest_files:
+                    msize, mdigest = manifest_files[rel]
+                    unchanged = (msize == size and mdigest == digest)
+                else:
+                    unchanged = fat.hash_chain(rec[2], size) == digest
+            if not unchanged:
+                changed.append(rel)
+                copied_clusters += ceil_div(size, fat.cbytes)
+        modified = [rel for rel in changed if rel in image_files]
+        added = [rel for rel in changed if rel not in image_files]
+
+        stage_dirs = set(dirs)
+        stale_files = []
+        stale_dirs = set()
+        if manifest_files is not None:
+            for rel in sorted(manifest_files):
+                if rel not in digests and rel in image_files:
+                    stale_files.append(rel)
+            if manifest_dirs is not None:
+                stale_dirs = {d for d in manifest_dirs
+                              if d and d not in stage_dirs}
+        else:
+            # No manifest yet (an image from before manifest support): treat
+            # files/dirs under the tree's top-level names as build-owned, but
+            # keep anything else on the volume (/home, Kernel.log, ...).
+            managed_top = {rel.split("/", 1)[0] for rel in digests}
+            managed_top |= {d.split("/", 1)[0] for d in stage_dirs if d}
+            stale_files = [rel for rel in sorted(image_files)
+                           if rel not in digests and
+                           rel.split("/", 1)[0] in managed_top]
+            stale_dirs = {d for d in image_dirs
+                          if d and d not in stage_dirs and
+                          d.split("/", 1)[0] in managed_top}
+
+        new_manifest = build_manifest(dirs, digests)
+        manifest_changed = manifest_raw != new_manifest
+        delete_files = list(stale_files) + modified
+        if manifest_changed and mkey is not None:
+            delete_files.append(mkey)
+        delete_set = set(delete_files)
+
+        # Check type conflicts before touching the image.
+        for rel in changed:
+            if rel in image_dirs and rel not in stale_dirs:
+                raise ToolError(
+                    "%s is a directory in the existing image; cannot replace "
+                    "it with a file (remove it or use --rebuild)" % rel)
+            if rel in image_dirs:
+                prefix = rel + "/"
+                bad = [p for p in image_files
+                       if p.startswith(prefix) and p not in delete_set]
+                bad += [d for d in image_dirs
+                        if d.startswith(prefix) and d not in stale_dirs]
+                if bad:
+                    raise ToolError(
+                        "%s: the existing directory is not empty (%s); "
+                        "cannot replace it with a file"
+                        % (rel, ", ".join(sorted(bad)[:3])))
+        for rel in stage_dirs:
+            if rel and rel in image_files and rel not in delete_set:
+                raise ToolError(
+                    "%s is a file in the existing image; cannot replace it "
+                    "with a directory (remove it or use --rebuild)" % rel)
+
+        # Make sure the update fits before deleting anything.
+        _, meta = needed_clusters(dirs, files, fat.cbytes)
+        manifest_clusters = (ceil_div(len(new_manifest), fat.cbytes)
+                             if manifest_changed else 0)
+        need = copied_clusters + meta + manifest_clusters + 8
+        released = sum(len(image_files[rel][2]) for rel in delete_set
+                       if rel in image_files)
+        if manifest_changed and mkey is not None:
+            released += len(manifest_chain)
+        free = fat_free_clusters(fat)
+        if need > free + released:
+            raise ToolError(
+                "the existing image has not enough free space for this "
+                "update: need about %d MiB, have %d MiB (%d MiB would be "
+                "freed by the update). Rebuild with --rebuild or free space "
+                "on the image." % (((need - free - released) * fat.cbytes) >> 20,
+                                   (free * fat.cbytes) >> 20,
+                                   (released * fat.cbytes) >> 20))
+
+        f.close()
+        f = None
+        target = "%s@@%d" % (out, part["first"] * SECTOR)
+
+        # Delete replaced/stale files in batches, then remove empty stale dirs.
+        for i in range(0, len(delete_files), 100):
+            batch = delete_files[i:i + 100]
+            run_mtools(["mdel", "-i", target] +
+                       ["::/" + rel for rel in batch])
+        for d in sorted(stale_dirs,
+                        key=lambda x: (-x.count("/"), x)):
+            try:
+                run_mtools(["mrd", "-i", target, "::/" + d])
+            except ToolError:
+                pass  # not empty: it contains user data, keep it
+
+        missing_dirs = sorted((d for d in stage_dirs
+                               if d and d not in image_dirs),
+                              key=lambda x: (x.count("/"), x))
+        for d in missing_dirs:
+            run_mtools(["mmd", "-i", target, "::/" + d])
+
+        if changed:
+            delta_dir = tempfile.mkdtemp(
+                prefix=".fat_image_delta.", dir=os.path.dirname(out))
+            for rel in changed:
+                src = os.path.join(root, *rel.split("/"))
+                dst = os.path.join(delta_dir, *rel.split("/"))
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                try:
+                    os.link(os.path.realpath(src), dst)
+                except OSError:
+                    shutil.copy2(src, dst)
+            top = sorted(os.listdir(delta_dir))
+            if top:
+                run_mtools(["mcopy", "-s", "-m", "-o", "-Q", "-i", target] +
+                           top + ["::/"], cwd=delta_dir)
+
+        if manifest_changed:
+            fd, manifest_tmp = tempfile.mkstemp(
+                prefix=".fat_image_manifest.", dir=os.path.dirname(out))
+            with os.fdopen(fd, "wb") as mf:
+                mf.write(new_manifest)
+            run_mtools(["mcopy", "-o", "-i", target, manifest_tmp,
+                        "::/" + MANIFEST_NAME])
+    finally:
+        if f is not None:
+            f.close()
+        if delta_dir is not None:
+            shutil.rmtree(delta_dir, ignore_errors=True)
+        if manifest_tmp is not None:
+            try:
+                os.unlink(manifest_tmp)
+            except OSError:
+                pass
+
+    written = sum(digests[rel][0] for rel in changed)
+    print("%s: updated in place from existing image (%d modified, %d added, "
+          "%d removed, %d unchanged; %.1f MiB written)"
+          % (args.image, len(modified), len(added), len(stale_files),
+             len(digests) - len(changed), written / (1024.0 * 1024.0)))
+    return verify(out, root, set(args.exclude))
+
+
 # ── build ──────────────────────────────────────────────────────────────────
 
 def run_mtools(argv, cwd=None):
@@ -312,6 +647,10 @@ def build(args):
     cluster_bytes = spc * SECTOR
 
     dirs, files = scan(root, set(args.exclude))
+    out = os.path.abspath(args.image)
+    if os.path.exists(out) and not args.rebuild:
+        return update_image(args, root, out, dirs, files)
+
     data, meta = needed_clusters(dirs, files, cluster_bytes)
     used = data + meta
     # Slack for anything the estimate does not model (mtools grows a
@@ -328,7 +667,6 @@ def build(args):
         part = align_up(fixed, ALIGN_SECTORS)
     total = ALIGN_SECTORS + part + ALIGN_SECTORS
 
-    out = os.path.abspath(args.image)
     tmp = out + ".tmp"
     if os.path.exists(tmp):
         os.unlink(tmp)
@@ -424,6 +762,18 @@ class Fat32:
             parts.append(self.f.read(self.cbytes))
         return b"".join(parts)
 
+    def hash_chain(self, chain, size):
+        h = hashlib.sha256()
+        remaining = size
+        for c in chain:
+            if remaining <= 0:
+                break
+            self.f.seek(self.base + (self.data + (c - 2) * self.spc) * self.bps)
+            chunk = self.f.read(min(self.cbytes, remaining))
+            h.update(chunk)
+            remaining -= len(chunk)
+        return h.hexdigest()
+
     def listdir(self, cluster, what):
         """Yield (name, is_dir, first_cluster, size) the way a VFAT reader
         sees them: long names when their checksum matches, else the short
@@ -479,7 +829,7 @@ class Fat32:
             yield name, bool(attr & 0x10), first, size
 
 
-def verify(path, root=None, excludes=()):
+def verify(path, root=None, excludes=(), quiet=False):
     errs, warns, info = [], [], []
     with open(path, "rb") as f:
         size = f.seek(0, 2)
@@ -581,17 +931,21 @@ def verify(path, root=None, excludes=()):
                         errs.append("%s: %d bytes in the image, %d in the "
                                     "tree" % (rel, image_files[rel], fsize))
                 for rel in sorted(set(image_files) - set(src)):
+                    if rel.lower() == MANIFEST_NAME.lower():
+                        continue
                     warns.append("%s: in the image but not in the tree" % rel)
-    for line in info:
-        print(line)
-    for w in warns[:50]:
-        print("warning: " + w, file=sys.stderr)
-    for e in errs[:50]:
-        print("error: " + e, file=sys.stderr)
-    if len(errs) > 50:
-        print("error: ... and %d more" % (len(errs) - 50), file=sys.stderr)
-    if not errs:
-        print("%s: layout OK" % path)
+    if not quiet:
+        for line in info:
+            print(line)
+        for w in warns[:50]:
+            print("warning: " + w, file=sys.stderr)
+        for e in errs[:50]:
+            print("error: " + e, file=sys.stderr)
+        if len(errs) > 50:
+            print("error: ... and %d more" % (len(errs) - 50),
+                  file=sys.stderr)
+        if not errs:
+            print("%s: layout OK" % path)
     return not errs
 
 
@@ -610,6 +964,9 @@ def main():
                    help="sectors per cluster (default 8: 4 KiB clusters)")
     b.add_argument("--exclude", action="append", default=[],
                    help="top-level name of ROOT to leave out (repeatable)")
+    b.add_argument("--rebuild", action="store_true",
+                   help="ignore an existing IMAGE and build it from scratch "
+                        "(by default an existing image is updated in place)")
     v = sub.add_parser("verify", help="check an image")
     v.add_argument("image")
     v.add_argument("--root", help="also check every file of this tree is "
