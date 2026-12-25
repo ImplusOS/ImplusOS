@@ -83,7 +83,7 @@ FAT32_MIN_CLUSTERS = 65525
 FAT32_MAX_FILE = 0xFFFFFFFF
 FAT_EOC = 0x0FFFFFF8
 
-# BIOS boot code, as in BootManager/Source/BIOS/stage2_constants.inc and
+# BIOS boot code, as in BootManager/Source/BIOS/Stage2_Constants.inc and
 # BIOS_Handoff.h.
 BIOS_STAGE1_BYTES = 440                   # the disk signature follows
 BIOS_STAGE2_LBA = 34

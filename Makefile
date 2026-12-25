@@ -125,7 +125,7 @@ BIOS_MANAGER_SRC := BootManager/Source/BIOS
 BIOS_BUILD_DIR := $(BUILD_DIR)/BIOS
 BIOS_BOOT_FILES := $(BIOS_BUILD_DIR)/Stage1.BIN $(BIOS_BUILD_DIR)/Stage2.BIN \
 	$(BIOS_BUILD_DIR)/BootManager_BIOS.BIN
-BIOS_STAGE2_OBJS := $(addprefix $(BIOS_BUILD_DIR)/,stage2_entry.o lowlevel.o BiosLoader.o)
+BIOS_STAGE2_OBJS := $(addprefix $(BIOS_BUILD_DIR)/,Stage2_Entry.o Lowlevel.o BIOSLoader.o)
 BIOS_MANAGER_OBJS := $(addprefix $(BIOS_BUILD_DIR)/,BIOSMain_Entry.o BootManager_BIOS.o \
 	KASLR_RNG.o string.o)
 BIOS_CFLAGS := -m32 -march=i686 -mno-sse -mno-mmx -ffreestanding -fno-builtin -fno-pic \
@@ -412,20 +412,20 @@ $(BOOTMANAGER_EFI): edk2_bootmanager
 	@$(call COPY_EDK2_OUTPUT,$(BOOTMANAGER_MODULE_NAME),$@)
 
 ifeq ($(ARCH),x86_64)
-$(BIOS_BUILD_DIR)/Stage1.BIN: $(BIOS_LOADER_SRC)/stage1.asm $(BIOS_MANAGER_SRC)/stage2_constants.inc
+$(BIOS_BUILD_DIR)/Stage1.BIN: $(BIOS_LOADER_SRC)/Stage1.asm $(BIOS_MANAGER_SRC)/Stage2_Constants.inc
 	@mkdir -p $(dir $@)
 	$(NASM) -f bin $(BIOS_NASMFLAGS) $< -o $@
 
-$(BIOS_BUILD_DIR)/stage2_entry.o $(BIOS_BUILD_DIR)/lowlevel.o: \
-		$(BIOS_BUILD_DIR)/%.o: $(BIOS_LOADER_SRC)/%.asm $(BIOS_MANAGER_SRC)/stage2_constants.inc
+$(BIOS_BUILD_DIR)/Stage2_Entry.o $(BIOS_BUILD_DIR)/Lowlevel.o: \
+		$(BIOS_BUILD_DIR)/%.o: $(BIOS_LOADER_SRC)/%.asm $(BIOS_MANAGER_SRC)/Stage2_Constants.inc
 	@mkdir -p $(dir $@)
 	$(NASM) -f elf32 $(BIOS_NASMFLAGS) $< -o $@
 
-$(BIOS_BUILD_DIR)/BIOSMain_Entry.o: $(BIOS_MANAGER_SRC)/BIOSMain_Entry.asm $(BIOS_MANAGER_SRC)/stage2_constants.inc
+$(BIOS_BUILD_DIR)/BIOSMain_Entry.o: $(BIOS_MANAGER_SRC)/BIOSMain_Entry.asm $(BIOS_MANAGER_SRC)/Stage2_Constants.inc
 	@mkdir -p $(dir $@)
 	$(NASM) -f elf32 $(BIOS_NASMFLAGS) $< -o $@
 
-$(BIOS_BUILD_DIR)/BiosLoader.o: $(BIOS_LOADER_SRC)/BiosLoader.c
+$(BIOS_BUILD_DIR)/BIOSLoader.o: $(BIOS_LOADER_SRC)/BIOSLoader.c
 	@mkdir -p $(dir $@)
 	$(CC) $(BIOS_CFLAGS) -c $< -o $@
 
@@ -437,7 +437,7 @@ $(BIOS_BUILD_DIR)/KASLR_RNG.o: BootManager/Source/Core/KASLR_RNG.c
 	@mkdir -p $(dir $@)
 	$(CC) $(BIOS_CFLAGS) -c $< -o $@
 
-$(BIOS_BUILD_DIR)/string.o: BootManager/Source/BootManager_libc/source/string.c
+$(BIOS_BUILD_DIR)/string.o: BootManager/Source/BootManager_libc/Source/string.c
 	@mkdir -p $(dir $@)
 	$(CC) $(BIOS_CFLAGS) -c $< -o $@
 
@@ -445,8 +445,8 @@ $(BIOS_BUILD_DIR)/Stage2.BIN: $(BIOS_MANAGER_SRC)/linker.ld $(BIOS_STAGE2_OBJS)
 	$(LD) -m elf_i386 --no-warn-rwx-segments -T $(BIOS_MANAGER_SRC)/linker.ld $(BIOS_STAGE2_OBJS) -o $(@:.BIN=.ELF)
 	$(OBJCOPY) -O binary $(@:.BIN=.ELF) $@
 
-$(BIOS_BUILD_DIR)/BootManager_BIOS.BIN: $(BIOS_MANAGER_SRC)/bootmanager_bios.ld $(BIOS_MANAGER_OBJS)
-	$(LD) -m elf_i386 --no-warn-rwx-segments -T $(BIOS_MANAGER_SRC)/bootmanager_bios.ld $(BIOS_MANAGER_OBJS) -o $(@:.BIN=.ELF)
+$(BIOS_BUILD_DIR)/BootManager_BIOS.BIN: $(BIOS_MANAGER_SRC)/Bootmanager_BIOS.ld $(BIOS_MANAGER_OBJS)
+	$(LD) -m elf_i386 --no-warn-rwx-segments -T $(BIOS_MANAGER_SRC)/Bootmanager_BIOS.ld $(BIOS_MANAGER_OBJS) -o $(@:.BIN=.ELF)
 	$(OBJCOPY) -O binary $(@:.BIN=.ELF) $@
 
 -include $(BIOS_STAGE2_OBJS:.o=.d) $(BIOS_MANAGER_OBJS:.o=.d)
