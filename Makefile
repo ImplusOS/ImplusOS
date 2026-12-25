@@ -96,6 +96,7 @@ define MASTER_FAT_IMAGE
 		--free-mb $(IMAGE_FREE_MB) \
 		--cluster-sectors $(IMAGE_CLUSTER_SECTORS) \
 		--label IMPLUSOS \
+		$(if $(BIOS_BOOT_FILES),--bios-boot $(BIOS_BOOT_FILES),) \
 		$(2) $(1)
 endef
 
@@ -114,6 +115,23 @@ LIVECD_IMAGE := $(IMAGE_DIR)/ImplusOS-$(ARCH)-LiveCD.img
 BOOT_RESOURCE_DIR := $(firstword $(wildcard BootManager/Source/Resource))
 ifeq ($(BOOT_RESOURCE_DIR),)
 $(error BootManager resource directory not found. Expected BootManager/Source/Resource.)
+endif
+
+# Legacy BIOS boot code (x86_64): stage 1 and 2 from BootLoader, the boot manager
+# from BootManager. Tools/fat_image.py puts it into the image.
+ifeq ($(ARCH),x86_64)
+BIOS_LOADER_SRC := BootLoader/Source/x86_64/BIOS
+BIOS_MANAGER_SRC := BootManager/Source/BIOS
+BIOS_BUILD_DIR := $(BUILD_DIR)/BIOS
+BIOS_BOOT_FILES := $(BIOS_BUILD_DIR)/Stage1.BIN $(BIOS_BUILD_DIR)/Stage2.BIN \
+	$(BIOS_BUILD_DIR)/BootManager_BIOS.BIN
+BIOS_STAGE2_OBJS := $(addprefix $(BIOS_BUILD_DIR)/,stage2_entry.o lowlevel.o BiosLoader.o)
+BIOS_MANAGER_OBJS := $(addprefix $(BIOS_BUILD_DIR)/,BIOSMain_Entry.o BootManager_BIOS.o \
+	KASLR_RNG.o string.o)
+BIOS_CFLAGS := -m32 -march=i686 -mno-sse -mno-mmx -ffreestanding -fno-builtin -fno-pic \
+	-fno-stack-protector -fno-asynchronous-unwind-tables \
+	--param=min-pagesize=0 -Os -g0 -Wall -Wextra -MMD -MP -I$(BIOS_MANAGER_SRC)
+BIOS_NASMFLAGS := -I$(BIOS_MANAGER_SRC)/
 endif
 
 BOOTLOADER_DSC := BootLoader/Source/Configuration/ImplusOSBootLoader.dsc
@@ -345,7 +363,7 @@ else
 USERLAND_LIBS :=
 endif
 
-all: $(BOOTLOADER_EFI) $(BOOTMANAGER_EFI) kernel vendor_libs app_build driver_stage $(USERLAND_INIT_ELF)
+all: $(BOOTLOADER_EFI) $(BOOTMANAGER_EFI) $(BIOS_BOOT_FILES) kernel vendor_libs app_build driver_stage $(USERLAND_INIT_ELF)
 
 vendor_libs:
 	@$(MAKE) -C Vendor/Library ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) TOP_BUILD_DIR="$(abspath $(BUILD_DIR))"
@@ -392,6 +410,47 @@ $(BOOTLOADER_EFI): edk2_bootloader
 $(BOOTMANAGER_EFI): edk2_bootmanager
 	@mkdir -p $(dir $@)
 	@$(call COPY_EDK2_OUTPUT,$(BOOTMANAGER_MODULE_NAME),$@)
+
+ifeq ($(ARCH),x86_64)
+$(BIOS_BUILD_DIR)/Stage1.BIN: $(BIOS_LOADER_SRC)/stage1.asm $(BIOS_MANAGER_SRC)/stage2_constants.inc
+	@mkdir -p $(dir $@)
+	$(NASM) -f bin $(BIOS_NASMFLAGS) $< -o $@
+
+$(BIOS_BUILD_DIR)/stage2_entry.o $(BIOS_BUILD_DIR)/lowlevel.o: \
+		$(BIOS_BUILD_DIR)/%.o: $(BIOS_LOADER_SRC)/%.asm $(BIOS_MANAGER_SRC)/stage2_constants.inc
+	@mkdir -p $(dir $@)
+	$(NASM) -f elf32 $(BIOS_NASMFLAGS) $< -o $@
+
+$(BIOS_BUILD_DIR)/BIOSMain_Entry.o: $(BIOS_MANAGER_SRC)/BIOSMain_Entry.asm $(BIOS_MANAGER_SRC)/stage2_constants.inc
+	@mkdir -p $(dir $@)
+	$(NASM) -f elf32 $(BIOS_NASMFLAGS) $< -o $@
+
+$(BIOS_BUILD_DIR)/BiosLoader.o: $(BIOS_LOADER_SRC)/BiosLoader.c
+	@mkdir -p $(dir $@)
+	$(CC) $(BIOS_CFLAGS) -c $< -o $@
+
+$(BIOS_BUILD_DIR)/BootManager_BIOS.o: $(BIOS_MANAGER_SRC)/BootManager_BIOS.c
+	@mkdir -p $(dir $@)
+	$(CC) $(BIOS_CFLAGS) -c $< -o $@
+
+$(BIOS_BUILD_DIR)/KASLR_RNG.o: BootManager/Source/Core/KASLR_RNG.c
+	@mkdir -p $(dir $@)
+	$(CC) $(BIOS_CFLAGS) -c $< -o $@
+
+$(BIOS_BUILD_DIR)/string.o: BootManager/Source/BootManager_libc/source/string.c
+	@mkdir -p $(dir $@)
+	$(CC) $(BIOS_CFLAGS) -c $< -o $@
+
+$(BIOS_BUILD_DIR)/Stage2.BIN: $(BIOS_MANAGER_SRC)/linker.ld $(BIOS_STAGE2_OBJS)
+	$(LD) -m elf_i386 --no-warn-rwx-segments -T $(BIOS_MANAGER_SRC)/linker.ld $(BIOS_STAGE2_OBJS) -o $(@:.BIN=.ELF)
+	$(OBJCOPY) -O binary $(@:.BIN=.ELF) $@
+
+$(BIOS_BUILD_DIR)/BootManager_BIOS.BIN: $(BIOS_MANAGER_SRC)/bootmanager_bios.ld $(BIOS_MANAGER_OBJS)
+	$(LD) -m elf_i386 --no-warn-rwx-segments -T $(BIOS_MANAGER_SRC)/bootmanager_bios.ld $(BIOS_MANAGER_OBJS) -o $(@:.BIN=.ELF)
+	$(OBJCOPY) -O binary $(@:.BIN=.ELF) $@
+
+-include $(BIOS_STAGE2_OBJS:.o=.d) $(BIOS_MANAGER_OBJS:.o=.d)
+endif
 
 $(BUILD_DIR)/Userland/%.o: Userland/Source/%.c
 	@mkdir -p $(dir $@)
@@ -694,7 +753,8 @@ QEMU_AUDIO_DEVICES ?= \
 	-device hda-duplex
 QEMU_SMP ?= 6
 
-QEMU_COMMON := \
+# Expanded in the recipes: run_bios_cdrom has its own QEMU_GPU_DEVICES.
+QEMU_COMMON = \
 	-machine $(QEMU_MACHINE) \
 	$(QEMU_ACCEL) \
 	-m 8192 \
@@ -765,10 +825,15 @@ run_uefi_disk: qemu_input_status qemu_vars
 
 run_uefi_cdrom: run_uefi_disk
 
-run_bios_cdrom:
-	@if [ "$(ARCH)" = "arm64" ]; then \
+# Without pflash QEMU runs its legacy BIOS (SeaBIOS), which needs a VGA card with
+# a video BIOS.
+run_bios_cdrom: QEMU_GPU_DEVICES := -vga std
+run_bios_cdrom: qemu_input_status
+	@if [ "$(ARCH)" != "x86_64" ]; then \
+		echo "run_bios_cdrom: legacy BIOS boot needs ARCH=x86_64" >&2; \
+		exit 1; \
 	else \
-		qemu-system-x86_64 -drive file=$(QEMU_BOOT_IMAGE),$(QEMU_BOOT_DRIVE_OPTS); \
+		$(QEMU_ENV) $(QEMU_SYSTEM_X86_64) $(QEMU_COMMON) $(QEMU_DISK); \
 	fi
 
 clean:

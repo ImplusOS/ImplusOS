@@ -9,6 +9,7 @@ the Linux runtime, ...).  The same file boots
 
   * from a USB stick or any other disk (`dd` it over the device): the UEFI
     firmware finds the ESP in the GPT and runs \\EFI\\BOOT\\BOOT<ARCH>.EFI;
+    a PC with a legacy BIOS starts the boot code of --bios-boot instead;
   * in QEMU as a USB stick, an AHCI/NVMe disk or a virtio-blk disk.
 
 The boot manager then reads the kernel and the driver modules from the same
@@ -41,8 +42,13 @@ How it is built / updated
 Usage
 -----
     fat_image.py build [--rebuild] [--free-mb N] [--size-mb N] [--label L]
-                       [--cluster-sectors N] [--exclude NAME ...] ROOT IMAGE
+                       [--cluster-sectors N] [--exclude NAME ...]
+                       [--bios-boot STAGE1 STAGE2 BOOTMANAGER] ROOT IMAGE
     fat_image.py verify [--root ROOT] IMAGE
+
+--bios-boot puts the x86_64 legacy BIOS boot code outside the partition: stage
+1 in the first 440 bytes of the MBR, stage 2 and the BIOS boot manager in the
+free sectors between the GPT and the ESP.  An update in place writes it too.
 
 `verify` checks the MBR/GPT (signatures, CRCs, bounds, primary == backup),
 the FAT32 boot sector (FAT type from the cluster count -- a "FAT32" volume
@@ -76,6 +82,15 @@ NUM_FATS = 2
 FAT32_MIN_CLUSTERS = 65525
 FAT32_MAX_FILE = 0xFFFFFFFF
 FAT_EOC = 0x0FFFFFF8
+
+# BIOS boot code, as in BootManager/Source/BIOS/stage2_constants.inc and
+# BIOS_Handoff.h.
+BIOS_STAGE1_BYTES = 440                   # the disk signature follows
+BIOS_STAGE2_LBA = 34
+BIOS_STAGE2_SECTORS = 64
+BIOS_BOOTMANAGER_LBA = BIOS_STAGE2_LBA + BIOS_STAGE2_SECTORS
+BIOS_BOOTMANAGER_SECTORS = 768
+BIOS_BOOTMANAGER_MAGIC = 0x4D424D49
 
 TYPE_ESP = uuid.UUID("C12A7328-F81F-11D2-BA4B-00A0C93EC93B")
 GUID_NS = uuid.UUID("4b1c9a0e-2f63-4d8e-9a55-0c7d2e6f1b38")
@@ -305,6 +320,45 @@ def write_gpt(f, total, part_first, part_last, seed):
     f.write(gpt_header(last_lba, 1, first_usable, last_usable, disk_guid,
                        last_lba - GPT_ENTRY_SECTORS, ecrc))
     return disk_guid
+
+
+# ── BIOS boot code ─────────────────────────────────────────────────────────
+
+def bios_boot_error(stage1, stage2, bootmanager):
+    """What is wrong with the BIOS boot code, or None."""
+    if len(stage1) != BIOS_STAGE1_BYTES:
+        return "stage 1 is %d bytes, not %d" % (len(stage1), BIOS_STAGE1_BYTES)
+    if not 0 < len(stage2) <= BIOS_STAGE2_SECTORS * SECTOR:
+        return "stage 2 is %d bytes, at most %d fit" % (
+            len(stage2), BIOS_STAGE2_SECTORS * SECTOR)
+    if len(bootmanager) < 12:
+        return "the boot manager has no header"
+    magic, size = struct.unpack_from("<II", bootmanager, 4)
+    if magic != BIOS_BOOTMANAGER_MAGIC:
+        return "the boot manager has no header"
+    if not 0 < size <= min(len(bootmanager), BIOS_BOOTMANAGER_SECTORS * SECTOR):
+        return "the boot manager header says %d bytes" % size
+    return None
+
+
+def write_bios_boot(path, sources, part_first):
+    blobs = []
+    for source in sources:
+        with open(source, "rb") as f:
+            blobs.append(f.read())
+    err = bios_boot_error(*blobs)
+    if err:
+        raise ToolError("--bios-boot: " + err)
+    if part_first < BIOS_BOOTMANAGER_LBA + BIOS_BOOTMANAGER_SECTORS:
+        raise ToolError("--bios-boot: the partition starts at sector %d, too "
+                        "early for the boot code" % part_first)
+    stage1, stage2, bootmanager = blobs
+    with open(path, "r+b") as f:
+        f.seek(BIOS_STAGE2_LBA * SECTOR)
+        f.write(stage2.ljust(BIOS_STAGE2_SECTORS * SECTOR, b"\0"))
+        f.write(bootmanager.ljust(BIOS_BOOTMANAGER_SECTORS * SECTOR, b"\0"))
+        f.seek(0)
+        f.write(stage1)
 
 
 # ── update ─────────────────────────────────────────────────────────────────
@@ -616,6 +670,9 @@ def update_image(args, root, out, dirs, files):
             except OSError:
                 pass
 
+    if args.bios_boot:
+        write_bios_boot(out, args.bios_boot, part["first"])
+
     written = sum(digests[rel][0] for rel in changed)
     print("%s: updated in place from existing image (%d modified, %d added, "
           "%d removed, %d unchanged; %.1f MiB written)"
@@ -685,6 +742,8 @@ def build(args):
     if top:
         run_mtools(["mcopy", "-s", "-m", "-Q", "-i", target] + top + ["::/"],
                    cwd=root)
+    if args.bios_boot:
+        write_bios_boot(tmp, args.bios_boot, ALIGN_SECTORS)
     os.replace(tmp, out)
     print("%s: GPT + FAT32 ESP, %d MiB (%d files, %d MiB of data, "
           "%d KiB clusters)" % (args.image, (total * SECTOR) >> 20,
@@ -842,6 +901,17 @@ def verify(path, root=None, excludes=(), quiet=False):
             errs.append("MBR: missing 0x55AA signature")
         if 0xEE not in [mbr[446 + 16 * i + 4] for i in range(4)]:
             errs.append("MBR: no protective (0xEE) partition")
+        if any(mbr[:BIOS_STAGE1_BYTES]):
+            f.seek(BIOS_STAGE2_LBA * SECTOR)
+            stage2 = f.read(BIOS_STAGE2_SECTORS * SECTOR)
+            bootmanager = f.read(BIOS_BOOTMANAGER_SECTORS * SECTOR)
+            err = bios_boot_error(mbr[:BIOS_STAGE1_BYTES], stage2, bootmanager)
+            if err is None and not any(stage2):
+                err = "stage 2 is missing"
+            if err:
+                errs.append("BIOS boot code: " + err)
+            else:
+                info.append("BIOS boot code present")
         f.seek(SECTOR)
         h1 = parse_gpt_header(f.read(SECTOR))
         f.seek((total - 1) * SECTOR)
@@ -967,6 +1037,9 @@ def main():
     b.add_argument("--rebuild", action="store_true",
                    help="ignore an existing IMAGE and build it from scratch "
                         "(by default an existing image is updated in place)")
+    b.add_argument("--bios-boot", nargs=3,
+                   metavar=("STAGE1", "STAGE2", "BOOTMANAGER"),
+                   help="also install the x86_64 legacy BIOS boot code")
     v = sub.add_parser("verify", help="check an image")
     v.add_argument("image")
     v.add_argument("--root", help="also check every file of this tree is "
