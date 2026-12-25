@@ -1,6 +1,6 @@
 [submodule "Vendor/Library/freetype"]
 	path = Vendor/Library/freetype
-	url = https://github.com/freetype/freetype.git
+	url = https://github.com/freetype/freetype
 [submodule "Kernel"]
 	path = Kernel
 	url = https://github.com/ImplusOS/Kernel.git
