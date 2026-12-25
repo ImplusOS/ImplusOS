@@ -117,8 +117,6 @@ ifeq ($(BOOT_RESOURCE_DIR),)
 $(error BootManager resource directory not found. Expected BootManager/Source/Resource.)
 endif
 
-# Legacy BIOS boot code (x86_64): stage 1 and 2 from BootLoader, the boot manager
-# from BootManager. Tools/fat_image.py puts it into the image.
 ifeq ($(ARCH),x86_64)
 BIOS_LOADER_SRC := BootLoader/Source/x86_64/BIOS
 BIOS_MANAGER_SRC := BootManager/Source/BIOS
@@ -753,7 +751,6 @@ QEMU_AUDIO_DEVICES ?= \
 	-device hda-duplex
 QEMU_SMP ?= 6
 
-# Expanded in the recipes: run_bios_cdrom has its own QEMU_GPU_DEVICES.
 QEMU_COMMON = \
 	-machine $(QEMU_MACHINE) \
 	$(QEMU_ACCEL) \
@@ -825,8 +822,6 @@ run_uefi_disk: qemu_input_status qemu_vars
 
 run_uefi_cdrom: run_uefi_disk
 
-# Without pflash QEMU runs its legacy BIOS (SeaBIOS), which needs a VGA card with
-# a video BIOS.
 run_bios_cdrom: QEMU_GPU_DEVICES := -vga std
 run_bios_cdrom: qemu_input_status
 	@if [ "$(ARCH)" != "x86_64" ]; then \

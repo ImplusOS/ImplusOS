@@ -73,19 +73,17 @@ import uuid
 import zlib
 
 SECTOR = 512
-ALIGN_SECTORS = 2048                      # 1 MiB: partition start and size
+ALIGN_SECTORS = 2048
 GPT_ENTRIES = 128
 GPT_ENTRY_SIZE = 128
-GPT_ENTRY_SECTORS = GPT_ENTRIES * GPT_ENTRY_SIZE // SECTOR   # 32
-RESERVED_SECTORS = 32                     # mformat's FAT32 default
+GPT_ENTRY_SECTORS = GPT_ENTRIES * GPT_ENTRY_SIZE // SECTOR
+RESERVED_SECTORS = 32
 NUM_FATS = 2
 FAT32_MIN_CLUSTERS = 65525
 FAT32_MAX_FILE = 0xFFFFFFFF
 FAT_EOC = 0x0FFFFFF8
 
-# BIOS boot code, as in BootManager/Source/BIOS/Stage2_Constants.inc and
-# BIOS_Handoff.h.
-BIOS_STAGE1_BYTES = 440                   # the disk signature follows
+BIOS_STAGE1_BYTES = 440
 BIOS_STAGE2_LBA = 34
 BIOS_STAGE2_SECTORS = 64
 BIOS_BOOTMANAGER_LBA = BIOS_STAGE2_LBA + BIOS_STAGE2_SECTORS
@@ -96,17 +94,11 @@ TYPE_ESP = uuid.UUID("C12A7328-F81F-11D2-BA4B-00A0C93EC93B")
 GUID_NS = uuid.UUID("4b1c9a0e-2f63-4d8e-9a55-0c7d2e6f1b38")
 PART_NAME = "ImplusOS"
 
-# Written to the root of images built/updated by this tool.  It records the
-# files the build owns (size + SHA-256) and the directories it created, so a
-# later update can remove files that left the tree while leaving /home,
-# Kernel.log and anything else the running system wrote alone.
 MANIFEST_NAME = ".implusos-manifest"
 MANIFEST_FORMAT = "implusos-image-manifest"
 MANIFEST_VERSION = 1
 
-# Characters a FAT long name cannot hold (besides control characters).
 LFN_INVALID = set('"*/:<>?\\|')
-# Characters a FAT 8.3 short name can hold (upper case).
 SHORT_VALID = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'()-@^_`{}~")
 
 
@@ -121,8 +113,6 @@ def align_up(n, a):
 def ceil_div(a, b):
     return (a + b - 1) // b
 
-
-# ── staging tree ───────────────────────────────────────────────────────────
 
 def short_only(name):
     """True when mtools stores `name` as a bare 8.3 entry (no long-name
@@ -158,7 +148,6 @@ def check_name(rel, name, errs):
     if len(name.encode("utf-16-le")) // 2 > 255:
         errs.append("%s: name is longer than 255 characters" % rel)
     if any(ord(ch) > 0x7E for ch in name):
-        # The kernel's FAT32 driver decodes long names as ASCII.
         errs.append("%s: non-ASCII name (the kernel FAT32 driver reads "
                     "long names as ASCII)" % rel)
 
@@ -192,7 +181,7 @@ def scan(root, excludes):
                             "case-insensitive)" % (seen[folded], crel))
             seen[folded] = crel
             try:
-                st = os.stat(child)            # follows links, like mcopy
+                st = os.stat(child)
             except OSError as e:
                 errs.append("%s: %s (dangling link?)" % (crel, e))
                 continue
@@ -222,8 +211,6 @@ def needed_clusters(dirs, files, cluster_bytes):
     data = sum(ceil_div(size, cluster_bytes) for size in files.values())
     meta = 0
     for rel, names in dirs.items():
-        # "." and ".." in every directory but the root, which instead has
-        # the volume label entry.
         slots = (1 if rel == "" else 2) + sum(1 + lfn_slots(n) for n in names)
         meta += max(1, ceil_div(slots * 32, cluster_bytes))
     return data, meta
@@ -237,8 +224,6 @@ def partition_sectors(clusters, spc):
     total = RESERVED_SECTORS + NUM_FATS * fat + clusters * spc
     return align_up(total, ALIGN_SECTORS)
 
-
-# ── GPT ────────────────────────────────────────────────────────────────────
 
 def gpt_entry(type_guid, unique, first, last, name):
     e = bytearray(GPT_ENTRY_SIZE)
@@ -322,8 +307,6 @@ def write_gpt(f, total, part_first, part_last, seed):
     return disk_guid
 
 
-# ── BIOS boot code ─────────────────────────────────────────────────────────
-
 def bios_boot_error(stage1, stage2, bootmanager):
     """What is wrong with the BIOS boot code, or None."""
     if len(stage1) != BIOS_STAGE1_BYTES:
@@ -360,8 +343,6 @@ def write_bios_boot(path, sources, part_first):
         f.seek(0)
         f.write(stage1)
 
-
-# ── update ─────────────────────────────────────────────────────────────────
 
 def open_fat_image(path, mode):
     """Open an existing ImplusOS image and return (file, Fat32, ESP partition)."""
@@ -553,9 +534,6 @@ def update_image(args, root, out, dirs, files):
                 stale_dirs = {d for d in manifest_dirs
                               if d and d not in stage_dirs}
         else:
-            # No manifest yet (an image from before manifest support): treat
-            # files/dirs under the tree's top-level names as build-owned, but
-            # keep anything else on the volume (/home, Kernel.log, ...).
             managed_top = {rel.split("/", 1)[0] for rel in digests}
             managed_top |= {d.split("/", 1)[0] for d in stage_dirs if d}
             stale_files = [rel for rel in sorted(image_files)
@@ -572,7 +550,6 @@ def update_image(args, root, out, dirs, files):
             delete_files.append(mkey)
         delete_set = set(delete_files)
 
-        # Check type conflicts before touching the image.
         for rel in changed:
             if rel in image_dirs and rel not in stale_dirs:
                 raise ToolError(
@@ -595,7 +572,6 @@ def update_image(args, root, out, dirs, files):
                     "%s is a file in the existing image; cannot replace it "
                     "with a directory (remove it or use --rebuild)" % rel)
 
-        # Make sure the update fits before deleting anything.
         _, meta = needed_clusters(dirs, files, fat.cbytes)
         manifest_clusters = (ceil_div(len(new_manifest), fat.cbytes)
                              if manifest_changed else 0)
@@ -618,7 +594,6 @@ def update_image(args, root, out, dirs, files):
         f = None
         target = "%s@@%d" % (out, part["first"] * SECTOR)
 
-        # Delete replaced/stale files in batches, then remove empty stale dirs.
         for i in range(0, len(delete_files), 100):
             batch = delete_files[i:i + 100]
             run_mtools(["mdel", "-i", target] +
@@ -628,7 +603,7 @@ def update_image(args, root, out, dirs, files):
             try:
                 run_mtools(["mrd", "-i", target, "::/" + d])
             except ToolError:
-                pass  # not empty: it contains user data, keep it
+                pass
 
         missing_dirs = sorted((d for d in stage_dirs
                                if d and d not in image_dirs),
@@ -681,11 +656,9 @@ def update_image(args, root, out, dirs, files):
     return verify(out, root, set(args.exclude))
 
 
-# ── build ──────────────────────────────────────────────────────────────────
-
 def run_mtools(argv, cwd=None):
     env = dict(os.environ)
-    env["MTOOLSRC"] = "/dev/null"         # no user/system mtools config
+    env["MTOOLSRC"] = "/dev/null"
     proc = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True)
@@ -710,8 +683,6 @@ def build(args):
 
     data, meta = needed_clusters(dirs, files, cluster_bytes)
     used = data + meta
-    # Slack for anything the estimate does not model (mtools grows a
-    # directory one cluster at a time, and lays out the FAT itself).
     slack = used // 100 + 64
     free = ceil_div(args.free_mb << 20, cluster_bytes)
     part = partition_sectors(used + slack + free, spc)
@@ -751,8 +722,6 @@ def build(args):
                                 cluster_bytes >> 10))
     return verify(out, root, set(args.exclude))
 
-
-# ── verify ─────────────────────────────────────────────────────────────────
 
 class Fat32:
     """Just enough of a FAT32 reader to check what mtools wrote."""
