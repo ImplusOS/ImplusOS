@@ -1,19 +1,4 @@
 #!/usr/bin/env bash
-# stage-xorg.sh — Doom(方法A) 用の「.so 閉包以外」の X サーバ実行時データを
-#                 STAGE_DIR へ配置する。stage.sh（.so 閉包）の後に実行する。
-#
-#   - Xorg 実行体（Debian trixie xserver-xorg-core の実バイナリ・無改変）→ /usr/bin/Xorg
-#   - Xorg モジュール一式（modesetting_drv.so / libglx.so / extensions/*.so …）
-#       → /usr/lib/xorg/modules/**   （dlopen されるので DT_NEEDED 閉包に出ない）
-#   - Mesa DRI メガドライバ（swrast_dri.so / kms_swrast_dri.so → libgallium-*.so）
-#       → /usr/lib/x86_64-linux-gnu/dri/**
-#   - xkb データ + xkbcomp … これが無いと Xorg 起動時に XKB 初期化で abort
-#   - X コアフォント（misc/ の fixed 等）+ encodings … フォントパス不成立で起動失敗
-#   - /etc/X11/xorg.conf … modesetting を /dev/dri/card0 に固定、入力自動追加を無効化
-#
-# 第三者バイナリは無改変。symlink は実体へ解決してコピー（mtools が symlink 不可）。
-#
-# 入力(env): CACHE_DIR WORK_DIR STAGE_DIR
 set -euo pipefail
 : "${CACHE_DIR:?}" "${WORK_DIR:?}" "${STAGE_DIR:?}"
 
@@ -24,7 +9,7 @@ W="$WORK_DIR/xorg"; rm -rf "$W"; mkdir -p "$W"
 
 deb_of(){ ls "$CACHE_DIR"/"$1"_*.deb 2>/dev/null | head -n1; }
 
-extract(){ # tag deb -> dir
+extract(){
 	local d="$W/$1"
 	mkdir -p "$d"
 	( cd "$d" && ar x "$2" && \
@@ -33,8 +18,7 @@ extract(){ # tag deb -> dir
 	printf '%s' "$d"
 }
 
-# src ツリーの rel 以下を dst へ実体コピー（symlink は readlink -f で解決）。
-copy_tree_real(){ # srcdir dstdir
+copy_tree_real(){
 	local src="$1" dst="$2" f rel t
 	[ -d "$src" ] || return 0
 	while IFS= read -r f; do
@@ -51,13 +35,10 @@ copy_tree_real(){ # srcdir dstdir
 	done < <(find "$src" -type f -o -type l)
 }
 
-# ---- 1. Xorg 実行体 + モジュール ------------------------------------------
 CORE="$(deb_of xserver-xorg-core)"; [ -n "$CORE" ] || die "xserver-xorg-core deb not in cache"
 coredir="$(extract xserver-xorg-core "$CORE")"
 
 mkdir -p "$STAGE_DIR/usr/bin" "$STAGE_DIR/usr/lib/xorg"
-# trixie の /usr/bin/Xorg は sh ラッパスクリプト。ImplusOS にシェルは無いので
-# 実体 ELF（/usr/lib/xorg/Xorg）を直接 /usr/bin/Xorg と /usr/lib/xorg/Xorg に置く。
 xorg_elf=""
 for cand in "$coredir/usr/lib/xorg/Xorg" "$coredir/usr/bin/Xorg"; do
 	[ -f "$cand" ] || continue
@@ -74,7 +55,6 @@ copy_tree_real "$coredir/usr/lib/xorg/modules" "$STAGE_DIR/usr/lib/xorg/modules"
 [ -f "$STAGE_DIR/usr/lib/xorg/modules/drivers/modesetting_drv.so" ] \
 	|| die "modesetting_drv.so missing (xserver-xorg-core layout changed?)"
 
-# X input driver: evdev (classic EVIOCG* probing, no udev/libinput dependency)
 EVDEV="$(deb_of xserver-xorg-input-evdev)"
 if [ -n "$EVDEV" ]; then
 	evdir="$(extract xserver-xorg-input-evdev "$EVDEV")"
@@ -86,13 +66,11 @@ fi
 	|| log "WARN: libglx.so not found; GLX (Doom needs it) will be unavailable"
 log "staged Xorg + $(find "$STAGE_DIR/usr/lib/xorg/modules" -name '*.so' | wc -l) modules"
 
-# Xorg 付属の非実行データ（protocol.txt など）
 for extra in usr/share/X11/XErrorDB usr/lib/xorg/protocol.txt; do
 	[ -f "$coredir/$extra" ] && { mkdir -p "$STAGE_DIR/$(dirname "$extra")"; \
 		install -m 0644 "$coredir/$extra" "$STAGE_DIR/$extra"; }
 done
 
-# ---- 2. Mesa DRI メガドライバ（dlopen: /usr/lib/x86_64-linux-gnu/dri/） ----
 DRIDEB="$(deb_of libgl1-mesa-dri)"; [ -n "$DRIDEB" ] || die "libgl1-mesa-dri deb not in cache"
 dridir="$(extract libgl1-mesa-dri "$DRIDEB")"
 copy_tree_real "$dridir/usr/lib/x86_64-linux-gnu/dri" "$STAGE_DIR/usr/lib/x86_64-linux-gnu/dri"
@@ -102,19 +80,12 @@ for want in swrast_dri.so kms_swrast_dri.so; do
 		|| log "WARN: dri/$want missing; software GL path may not load"
 done
 
-# The virgl Gallium driver is shipped by libgl1-mesa-dri as
-# virtio_gpu_dri.so. Do not rename virgl_dri.so to this name: the DRI entry
-# points at a driver-specific symbol and a filename alias is not sufficient.
-# The kernel's renderD128 reports driver name "virtio_gpu" and publishes the
-# VirtIO PCI identity, allowing Mesa's normal loader to select this module.
 if [ -f "$STAGE_DIR/usr/lib/x86_64-linux-gnu/dri/virtio_gpu_dri.so" ]; then
 	log "staged Mesa virgl DRI: virtio_gpu_dri.so"
 else
 	log "WARN: virtio_gpu_dri.so missing; hardware GL will fall back to swrast"
 fi
 
-# libdrm is part of the resolved ELF dependency closure. Mesa needs it to
-# discover renderD128 and issue the virtio_gpu DRM ioctls.
 if [ -f "$STAGE_DIR/usr/lib/x86_64-linux-gnu/libdrm.so.2" ]; then
 	log "staged libdrm: libdrm.so.2"
 else
@@ -122,14 +93,6 @@ else
 fi
 log "staged DRI: $(ls "$STAGE_DIR/usr/lib/x86_64-linux-gnu/dri" 2>/dev/null | tr '\n' ' ')"
 
-# ---- 2b. EGL (glvnd + Mesa vendor) --------------------------------------
-# trixie の dri/*_dri.so は libdril_dri.so (薄い DRI ローダ) への symlink。
-# AIGLX/GLX の swrast プロバイダ経路で libdril はサーフェスレス EGL 経由で
-# スクリーンを作るため libEGL.so.1 を実行時 dlopen する。DT_NEEDED に出ないので
-# .so 閉包(stage.sh)では来ない。ここで明示配置する:
-#   libEGL.so.1        <- libegl1      (glvnd ディスパッチ)
-#   libEGL_mesa.so.0   <- libegl-mesa0 (実体。glvnd が egl_vendor.d の JSON で発見)
-#   /usr/share/glvnd/egl_vendor.d/50_mesa.json  <- 同上（無いと glvnd が vendor 0 個）
 EGLDEB="$(deb_of libegl1)"
 if [ -n "$EGLDEB" ]; then
 	egldir="$(extract libegl1 "$EGLDEB")"
@@ -149,12 +112,6 @@ fi
 	|| log "WARN: egl_vendor.d/50_mesa.json missing; glvnd EGL vendor discovery fails"
 log "staged EGL: $(ls "$STAGE_DIR"/usr/lib/x86_64-linux-gnu/libEGL* 2>/dev/null | xargs -n1 basename 2>/dev/null | tr '\n' ' ')"
 
-# ---- 2b-2. GBM (generic buffer management) --------------------------------
-# libEGL_mesa.so.0 has DT_NEEDED on libgbm.so.1 — without it the Mesa EGL
-# vendor fails to load and glamor's eglGetPlatformDisplay(GBM) returns
-# EGL_NO_DISPLAY ("couldn't get display device").  gbm_create_device()
-# lives here too, so glamor cannot create a GBM device from the DRM fd.
-# The GBM backend (gbm/dri_gbm.so) is shipped in libgbm1, NOT libgl1-mesa-dri.
 GBMDEB="$(deb_of libgbm1)"
 if [ -n "$GBMDEB" ]; then
 	gbmdir="$(extract libgbm1 "$GBMDEB")"
@@ -165,20 +122,12 @@ fi
 	|| log "WARN: libgbm.so.1 missing; glamor EGL display creation will fail"
 [ -f "$STAGE_DIR/usr/lib/x86_64-linux-gnu/gbm/dri_gbm.so" ] \
 	|| log "WARN: gbm/dri_gbm.so missing; gbm_create_device() will fail"
-# Mesa constructs the backend path as <dir>/%s%s.so — depending on version this
-# is either "dri_gbm.so" or "gbm_dri.so".  Provide both names.
 if [ -f "$STAGE_DIR/usr/lib/x86_64-linux-gnu/gbm/dri_gbm.so" ] \
    && [ ! -e "$STAGE_DIR/usr/lib/x86_64-linux-gnu/gbm/gbm_dri.so" ]; then
 	ln -sf dri_gbm.so "$STAGE_DIR/usr/lib/x86_64-linux-gnu/gbm/gbm_dri.so"
 fi
 log "staged GBM: $(ls "$STAGE_DIR"/usr/lib/x86_64-linux-gnu/libgbm* 2>/dev/null | xargs -n1 basename 2>/dev/null | tr '\n' ' ') gbm_backend=$(ls "$STAGE_DIR"/usr/lib/x86_64-linux-gnu/gbm/ 2>/dev/null | tr '\n' ' ')"
 
-# ---- 2c. GLX vendor (glvnd) ---------------------------------------------
-# libGLX.so.0 (glvnd) は実際の GLX 実装を libGLX_<vendor>.so.0 として
-# **dlopen** する（既定 vendor は "mesa"）。dlopen なので DT_NEEDED に現れず、
-# .so 閉包(stage.sh)では絶対に来ない — libgbm / libEGL と同じ穴。
-# これが無いと glvnd は vendor 0 個になり、glXCreateContext() が黙って NULL を
-# 返す（Doom は "context: (nil)" のあと glXMakeCurrent で GLX BadMatch）。
 GLXMESADEB="$(deb_of libglx-mesa0)"
 if [ -n "$GLXMESADEB" ]; then
 	glxmesadir="$(extract libglx-mesa0 "$GLXMESADEB")"
@@ -188,7 +137,6 @@ fi
 	|| log "WARN: libGLX_mesa.so.0 missing; glvnd will have no GLX vendor and glXCreateContext() returns NULL"
 log "staged GLX vendor: $(ls "$STAGE_DIR"/usr/lib/x86_64-linux-gnu/libGLX_mesa* 2>/dev/null | xargs -n1 basename 2>/dev/null | tr '\n' ' ')"
 
-# ---- 3. xkb データ + xkbcomp --------------------------------------------
 XKB="$(deb_of xkb-data)"; [ -n "$XKB" ] || die "xkb-data deb not in cache"
 xkbdir="$(extract xkb-data "$XKB")"
 copy_tree_real "$xkbdir/usr/share/X11/xkb" "$STAGE_DIR/usr/share/X11/xkb"
@@ -203,7 +151,6 @@ fi
 [ -f "$STAGE_DIR/usr/bin/xkbcomp" ] || log "WARN: xkbcomp missing; Xorg will fail XKB compile"
 log "staged xkb-data + xkbcomp"
 
-# ---- 4. X コアフォント + TTF/OTF fonts (incl. Noto CJK) ----------------
 for p in xfonts-base xfonts-encodings fonts-dejavu-core fonts-noto-cjk; do
 	d="$(deb_of "$p")" || true
 	[ -n "${d:-}" ] || { log "WARN: $p not in cache"; continue; }
@@ -212,13 +159,8 @@ for p in xfonts-base xfonts-encodings fonts-dejavu-core fonts-noto-cjk; do
 done
 log "staged fonts: $(find "$STAGE_DIR/usr/share/fonts" -maxdepth 2 -type d 2>/dev/null | tr '\n' ' ')"
 
-# ---- 5. /etc/X11/xorg.conf -------------------------------------------
 mkdir -p "$STAGE_DIR/etc/X11"
 cat > "$STAGE_DIR/etc/X11/xorg.conf" <<'CONF'
-# ImplusOS 方法A+: Xorg を modesetting DDX + glamor で /dev/dri/card0 に固定。
-# atomic modesetting と DRI3 を有効化し、glamor で GPU アクセラレーションを有効化。
-# udev/logind/VT は無いので入力自動追加を切り、card0 は表示専用、renderD128 は Mesa 用。
-# 入力デバイスは定義しない（XSession.c が XTEST で注入する。X サーバはアプリごとに 1 つ）。
 
 Section "ServerFlags"
     Option "AutoAddDevices" "false"
@@ -231,13 +173,6 @@ Section "Module"
     Load "glx"
 EndSection
 
-# No InputDevice sections. Input reaches the server through the XTEST
-# extension from the program's launcher (Userland/API/Source/XSession.c),
-# which is also its window manager: every launched program gets an X server
-# of its own, and evdev devices are shared by every reader -- two servers
-# reading /dev/input/event0 would each see half of the keystrokes. The
-# server's virtual core keyboard/pointer (and their XTEST slaves) are all
-# that is needed.
 
 Section "Device"
     Identifier  "kms0"
@@ -246,15 +181,9 @@ Section "Device"
     Option      "ShadowFB"         "false"
     Option      "Atomic"           "true"
     Option      "AccelMethod"      "glamor"
-    # modesetting's supported PageFlip option uses the DRI3 page-flip path.
-    # DRI3 itself is initialized by Xorg; there is no DRI3 boolean DDX option.
     Option      "PageFlip"         "true"
 EndSection
 
-# Keep a non-existent secondary GPU slot only for Xorg's software-glamor
-# fallback. It is NOT the hardware rendering device. DRI3 clients obtain the
-# actual VirtIO renderer from card0's associated /dev/dri/renderD128 node;
-# this placeholder must never be treated as card1 or renderD128.
 Section "Device"
     Identifier  "kms1"
     Driver      "modesetting"

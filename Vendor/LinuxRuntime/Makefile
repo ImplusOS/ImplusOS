@@ -1,25 +1,6 @@
-# Vendor/LinuxRuntime/Makefile
-#
-# 外来 Linux バイナリ用ランタイム（glibc 動的リンカ + 依存 .so 閉包 + locale）の
-# 取得・ステージ。設計は ../../Docs/Others/TODO_glibc_Port.md。
-#
-# 第三者バイナリは無改変。ロジックは *.sh に置き、この Makefile は薄く保つ。
-# トップ Makefile からは `linux_runtime_stage` 経由で -C 委譲されるだけ。
-
 REPO_ROOT := $(abspath ../..)
 SELF_DIR  := $(abspath .)
 
-# 閉包解決の起点にする外来 Linux バイナリ群（空白区切り）。
-#   - chrome   : Chromium 外来 ABI 検証（TODO_Chromium_LinuxABI.md）
-#   - linuxxdoom: Userland/Application/Doom（libGL/libGLEW/libopenal/libfluidsynth を追加で要求）
-#   - firefox  : Userland/Application/FireFox。エントリを firefox /
-#                firefox-bin の 2 本だけにするのは足りない（それらの
-#                DT_NEEDED は libc 系だけ）: 本体の依存は同梱 .so 側に出る。
-#                libmozsandbox.so が要る librt.so.1 は、起点が chrome と
-#                doom だけだった頃は閉包に一度も出ず、画像に載らず
-#                "XPCOMGlueLoad error ... librt.so.1: cannot open shared
-#                object file" で Firefox が起動しなかった。同梱の .so 全体を
-#                起点として並べて、その DT_NEEDED から辿れるようにする。
 CHROME_BIN   ?= $(REPO_ROOT)/Userland/Application/Chromium/Resource/chrome
 DOOM_BIN     ?= $(REPO_ROOT)/Userland/Application/Doom/Resource/linuxxdoom-x86_64
 FIREFOX_BIN  ?= $(REPO_ROOT)/Userland/Application/FireFox/Resource/firefox
@@ -27,8 +8,6 @@ FIREFOX_LIBS := $(shell find $(REPO_ROOT)/Userland/Application/FireFox/Resource 
                      \( -name '*.so' -o -name '*.so.*' \) 2>/dev/null)
 FOREIGN_BINS ?= $(CHROME_BIN) $(DOOM_BIN) $(FIREFOX_BIN) $(FIREFOX_LIBS)
 
-# Debian アーカイブのスナップショット（再現性のため日付固定）。
-# resolve 実行時に packages.lock の先頭へ実際に使った値が書き込まれる。
 DEBIAN_SUITE    ?= trixie
 DEBIAN_SNAPSHOT ?= 20250901T000000Z
 
@@ -42,7 +21,6 @@ CERTS_LOCK  := $(SELF_DIR)/packages.certs.lock
 CLOSURE   := $(SELF_DIR)/closure.txt
 SEED      := $(SELF_DIR)/packages.seed.txt
 
-# ステージ先（イメージビルドが渡す）。既定は自ツリー内の確認用。
 STAGE_DIR ?= $(REPO_ROOT)/Build/x86_64/LinuxRuntime/stage
 
 .PHONY: all resolve fetch stage gtkdata xorgdata fastfetchdata xtermdata x11data alsadata desktopdata winedata certdata locale verify clean help

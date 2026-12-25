@@ -203,46 +203,8 @@ shared-mime-info
 #   Adwaita のアイコンも埋まる（従来は hicolor フォールバックのみだった）。
 # ---------------------------------------------------------------------------
 adwaita-icon-theme
-
-# ---------------------------------------------------------------------------
-# 端末エミュレータ（Userland/Application/Terminal）
-#   xterm を seed に置くだけで足りる: resolve.sh は seed パッケージ内の全 ELF の
-#   DT_NEEDED を閉包の起点にするので、xterm 実体が要求する libXft.so.2 /
-#   libutempter.so.0 は自動で拾われる（残る 12 本の直接依存 — libX11 libXaw
-#   libXt libXmu libXpm libXext libXinerama libICE libfontconfig libfreetype
-#   libtinfo libc6 — は Xorg / GTK3 の閉包に既にある）。
-#
-#   xterm を選ぶ理由は既定フォントが X コアフォント（xfonts-base の fixed）で、
-#   -fa を渡さない限り Xft/fontconfig を一切通らないこと。Xorg 用に配置済みの
-#   フォントパスだけで起動できる。
-#
-#   ncurses-base は /usr/share/terminfo の xterm エントリ（TERM=xterm）。xterm
-#   自身は無くても動くが、中で走る curses アプリが要る。Architecture: all なので
-#   Contents-amd64 には出てこない（Packages 索引には出る）。
-#
-#   xbitmaps は xterm の Depends に入っているがヘッダ（/usr/include/X11/bitmaps）
-#   のビルド時依存なので同梱しない。
-# ---------------------------------------------------------------------------
 xterm
 ncurses-base
-
-# ---------------------------------------------------------------------------
-# Xlib のロケールデータ（/usr/share/X11/locale）。無いと XmbTextPropertyToTextList()
-# 等が C ロケールでも失敗する。Architecture: all のデータ pkg。配置は stage-x11data.sh。
-# ---------------------------------------------------------------------------
 libx11-data
-
-# ---------------------------------------------------------------------------
-# Discord（Userland/Application/Discord）
-#   tarball の discord / updater_bootstrap は DT_NEEDED が libc 系だけで、本体
-#   （Electron、初回起動時に updates.discord.com から入る）の DT_NEEDED は
-#   Chromium の閉包と同じ。足りないのは dlopen されるだけの 2 本:
-#     libxkbcommon-x11.so.0  updater_bootstrap の進捗ウィンドウ（winit の X11
-#                            キーボード初期化）+ その DT_NEEDED の
-#                            libxcb-xkb.so.1
-#     libnotify.so.4         Electron のデスクトップ通知
-#   どちらも Discord の .deb の Depends / Recommends に載っているもの。
-#   DT_NEEDED に出ないので stage.sh の DLOPEN_SONAMES でも明示する。
-# ---------------------------------------------------------------------------
 libxkbcommon-x11-0
 libnotify4

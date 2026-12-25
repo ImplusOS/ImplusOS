@@ -1,25 +1,9 @@
 #!/usr/bin/env bash
-# resolve.sh — 外来 Linux バイナリ群の DT_NEEDED 推移的閉包を Debian アーカイブから
-#              解決し packages.lock と closure.txt を生成する。
-#
-# 第三者バイナリは無改変。ここでやるのは「どの .deb が要るか」の特定だけ。
-# ネットワーク必須・数百 MB のダウンロードが走る。開発時にのみ実行する。
-#
-# アルゴリズム（重要）:
-#   閉包は「必要な soname にマッチする .so 1 個」だけを辿る。パッケージ内の
-#   兄弟 .so（DRI ドライバ、gdb ヘルパ、プラグイン等）は辿らない。これをしないと
-#   libgbm → Mesa → libLLVM のように閉包が数百 MB 膨張する。
-#
-# 入力(env): FOREIGN_BINS（空白区切りの外来バイナリ群。未指定なら CHROME_BIN）
-#            DEBIAN_SUITE DEBIAN_SNAPSHOT CACHE_DIR WORK_DIR
-#            LOCKFILE CLOSURE SEED
 set -euo pipefail
 
 : "${DEBIAN_SUITE:?}" "${DEBIAN_SNAPSHOT:?}"
 : "${CACHE_DIR:?}" "${WORK_DIR:?}" "${LOCKFILE:?}" "${CLOSURE:?}" "${SEED:?}"
 
-# 閉包解決の起点にする外来エントリバイナリ群（空白区切り）。
-# FOREIGN_BINS が優先。後方互換で CHROME_BIN 単体も受ける。
 FOREIGN_BINS="${FOREIGN_BINS:-${CHROME_BIN:-}}"
 [ -n "$FOREIGN_BINS" ] || { printf '[resolve] ERROR: FOREIGN_BINS も CHROME_BIN も未指定\n' >&2; exit 1; }
 
@@ -39,12 +23,11 @@ done
 command -v readelf >/dev/null || die "readelf missing"
 command -v curl    >/dev/null || die "curl missing"
 
-# glibc 本体が供給する soname（閉包の打ち切り点）。libc6 一本に集約。
 GLIBC_SONAMES=" ld-linux-x86-64.so.2 libc.so.6 libm.so.6 libmvec.so.1 libdl.so.2 \
 libpthread.so.0 librt.so.1 libresolv.so.2 libanl.so.1 libBrokenLocale.so.1 \
 libthread_db.so.1 libnss_files.so.2 libnss_dns.so.2 libnss_compat.so.2 "
 
-fetch_url(){ # url dest
+fetch_url(){
 	local url="$1" dst="$2"
 	[ -s "$dst" ] && return 0
 	log "GET ${url##*/}"
@@ -52,7 +35,6 @@ fetch_url(){ # url dest
 	mv "$dst.part" "$dst"
 }
 
-# ---- 1. Packages 索引 ----------------------------------------------------------
 PKGS="$IDX/Packages"
 if [ ! -s "$PKGS" ]; then
 	if curl -fsSL -o "$IDX/Packages.xz" "${DIST}/main/binary-amd64/Packages.xz" 2>/dev/null; then
@@ -64,7 +46,6 @@ if [ ! -s "$PKGS" ]; then
 fi
 log "Packages: $(wc -l < "$PKGS") lines"
 
-# ---- 2. Contents 索引（path -> package） ------------------------------------
 CONT="$IDX/Contents-amd64"
 if [ ! -s "$CONT" ]; then
 	fetch_url "${DIST}/main/Contents-amd64.gz" "$IDX/Contents-amd64.gz"
@@ -72,19 +53,10 @@ if [ ! -s "$CONT" ]; then
 fi
 log "Contents: $(wc -l < "$CONT") lines"
 
-# soname -> package の自動逆引きが transitional / shim（実 .so を含まない
-# メタパッケージ）を選んでしまうケースの明示上書き。ここに挙げた soname は
-# Contents の最短パス勝ちを無視し、実体を同梱するパッケージへ固定する。
-#   libSDL2-2.0.so.0: 最短パス勝ちだと libsdl2-compat-shim（.so 無し）を拾い、
-#                     stage.sh の自己検査で "NOT FOUND in extracted debs" になる。
-#                     libfluidsynth.so.3 が直接 DT_NEEDED しているため実体が要る。
 declare -A SONAME2PKG_OVERRIDE=(
 	[libSDL2-2.0.so.0]=libsdl2-2.0-0
 )
 
-# soname -> package。ランタイムの実 .so パスだけを対象にし、debug / dev /
-# .build-id / dbgsym は除外する。同 soname に複数候補があれば「パスが短い方」
-# （＝主実装）を採る。
 declare -A SONAME2PKG SONAME2PATHLEN
 skip_pkg(){ case "$1" in *-dbg|*-dbgsym|*-dev|*-dev:*|*-udeb) return 0;; *) return 1;; esac; }
 while IFS= read -r line; do
@@ -108,7 +80,6 @@ for _s in "${!SONAME2PKG_OVERRIDE[@]}"; do
 done
 log "soname map entries: ${#SONAME2PKG[@]} (${#SONAME2PKG_OVERRIDE[@]} overridden)"
 
-# ---- 3. Packages から pkg -> version|filename|sha256 -----------------------
 declare -A PKG_VER PKG_FILE PKG_SHA
 awk '
 	BEGIN{RS="";FS="\n"}
@@ -127,14 +98,13 @@ while IFS=$'\t' read -r p v f s; do
 done < "$WORK_DIR/pkgmeta.tsv"
 log "package meta entries: ${#PKG_VER[@]}"
 
-# ---- 4. BFS で閉包を解く --------------------------------------------------
 declare -A SEEN_SONAME PKG_SET SONAME_PKG
-UNRESOLVED=""       # 改行区切り（空連想配列 + set -u 問題を避ける）
+UNRESOLVED=""
 queue=()
 
 needed_of(){ readelf -d "$1" 2>/dev/null | awk -F'[][]' '/\(NEEDED\)/{print $2}'; }
 
-deb_for_pkg(){ # pkg -> cache 内 .deb パス。無ければ取得。
+deb_for_pkg(){
 	local pkg="$1" file="${PKG_FILE[$pkg]:-}"
 	[ -n "$file" ] || return 1
 	local out="$CACHE_DIR/${file##*/}"
@@ -142,7 +112,7 @@ deb_for_pkg(){ # pkg -> cache 内 .deb パス。無ければ取得。
 	printf '%s' "$out"
 }
 
-extract_pkg(){ # pkg -> 展開ディレクトリを stdout
+extract_pkg(){
 	local pkg="$1" deb d
 	d="$EXTRACT/$pkg"
 	if [ ! -d "$d" ]; then
@@ -155,8 +125,7 @@ extract_pkg(){ # pkg -> 展開ディレクトリを stdout
 	printf '%s' "$d"
 }
 
-# soname にマッチする実ファイル（symlink は実体へ）を展開ツリーから探す
-find_so(){ # dir soname -> 実ファイルパス
+find_so(){
 	local dir="$1" want="$2" f t
 	while IFS= read -r f; do
 		if [ -L "$f" ]; then
@@ -169,12 +138,11 @@ find_so(){ # dir soname -> 実ファイルパス
 	return 1
 }
 
-enqueue_needed_of_so(){ # pkg soname : その soname の .so だけを辿る
+enqueue_needed_of_so(){
 	local pkg="$1" soname="$2" dir so n
 	dir="$(extract_pkg "$pkg")" || { log "no .deb for $pkg"; return 0; }
 	so="$(find_so "$dir" "$soname" || true)"
 	if [ -z "$so" ]; then
-		# soname 名で見つからない場合、SONAME 一致の任意 .so を試す
 		while IFS= read -r n; do
 			[ "$(readelf -d "$n" 2>/dev/null | awk -F'[][]' '/\(SONAME\)/{print $2}')" = "$soname" ] && { so="$n"; break; }
 		done < <(find "$dir" -type f -name '*.so*' 2>/dev/null)
@@ -203,14 +171,12 @@ resolve_queue(){
 	done
 }
 
-# 起点: 各外来バイナリの直接 NEEDED
 for _b in $FOREIGN_BINS; do
 	log "entry binary: $_b"
 	while IFS= read -r s; do [ -n "$s" ] && queue+=("$s"); done < <(needed_of "$_b")
 done
 resolve_queue
 
-# ---- 5. seed の追加パッケージ（dash 等、chrome 依存に出ない実行体） -------
 if [ -r "$SEED" ]; then
 	while IFS= read -r p; do
 		p="${p%%#*}"; p="$(printf '%s' "$p" | tr -d '[:space:]')"
@@ -218,8 +184,6 @@ if [ -r "$SEED" ]; then
 		[ -n "${PKG_VER[$p]:-}" ] || { log "seed package not in index: $p"; continue; }
 		PKG_SET[$p]=1
 		dir="$(extract_pkg "$p")" || continue
-		# パッケージ内の全 ELF（実行体含む・パス不問）の NEEDED を起点に加える。
-		# 例: xserver-xorg-core の実体は /usr/lib/xorg/Xorg で bin/ にも .so 名でもない。
 		while IFS= read -r f; do
 			[ "$(head -c4 "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || continue
 			while IFS= read -r n; do [ -n "$n" ] && queue+=("$n"); done < <(needed_of "$f")
@@ -228,9 +192,8 @@ if [ -r "$SEED" ]; then
 	resolve_queue
 fi
 
-PKG_SET[libc6]=1   # ld-linux + libc は常に必要
+PKG_SET[libc6]=1
 
-# ---- 6. 出力 -----------------------------------------------------------------
 {
 	echo "# packages.lock — Vendor/LinuxRuntime  (generated by resolve.sh)"
 	echo "# date=$(date -u +%FT%TZ)  suite=${DEBIAN_SUITE}  snapshot=${DEBIAN_SNAPSHOT}"

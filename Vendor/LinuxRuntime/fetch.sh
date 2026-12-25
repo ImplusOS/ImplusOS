@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# fetch.sh — packages.lock の .deb を cache/ へ取得し sha256 照合。
-#   --verify-only : 取得せず既存 cache と（あれば）STAGE の閉包充足のみ検査。
-#
-# 入力(env): CACHE_DIR LOCKFILE [CLOSURE] [STAGE_DIR]
 set -euo pipefail
 : "${CACHE_DIR:?}" "${LOCKFILE:?}"
 
@@ -11,7 +7,6 @@ VERIFY_ONLY=0
 
 log(){ printf '[fetch] %s\n' "$*" >&2; }
 
-# coreutils sha256sum where present (Linux, macOS 14+), else macOS's shasum.
 sha256_of(){
 	if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
 	else shasum -a 256 "$1" | cut -d' ' -f1; fi
@@ -46,7 +41,6 @@ while IFS=$'\t' read -r pkg ver url sha; do
 done < "$LOCKFILE"
 log "$n package(s) processed"
 
-# 閉包充足チェック（closure.txt の全 soname が STAGE に存在するか）
 if [ -n "${CLOSURE:-}" ] && [ -r "${CLOSURE:-}" ] && [ -n "${STAGE_DIR:-}" ] && [ -d "${STAGE_DIR:-}" ]; then
 	miss=0
 	while IFS=$'\t' read -r soname pkg sp; do

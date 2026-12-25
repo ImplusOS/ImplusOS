@@ -1,28 +1,4 @@
 #!/usr/bin/env bash
-# stage-desktop.sh — 閉包に入っている .deb が持つ「デスクトップ記述」
-#                    （freedesktop.org Desktop Entry とアプリアイコン）を
-#                    STAGE_DIR へ配置する。stage.sh の後に走らせる。
-#
-#   - /usr/share/applications/*.desktop
-#   - /usr/share/icons/hicolor/*/apps/*.png
-#   - /usr/share/pixmaps/*.png
-#
-# なぜ要るか: ImplusOS のデスクトップ環境（com.ImplusOS.windowmanager）は
-# アプリ一覧をこれらの .desktop から作る（Linux/WM_DesktopEntry.c）。つまり
-# 「packages.seed.txt に 1 行足して閉包に入った Debian パッケージの GUI
-# アプリは、C を 1 行も書かずにスタートメニューへ出る」ための配線がこれ。
-# 逆に言えば、この走査を省くとメニューに出るのは ImplusOS 同梱の記述だけに
-# なる。
-#
-# 対象は「キャッシュにある全 .deb」で、パッケージ名の列挙はしない。閉包が
-# 増えたときに自動で付いてくるのが目的なので、明示列挙はその逆をやることに
-# なるため。
-#
-# アイコンは PNG だけを拾う。シェルのデコーダ（stb_image, PNG のみ）で
-# 読めるのがそれだけで、Adwaita の scalable/（SVG）や xterm の XPM は
-# 置いても描けない。
-#
-# 入力(env): CACHE_DIR WORK_DIR STAGE_DIR
 set -euo pipefail
 : "${CACHE_DIR:?}" "${WORK_DIR:?}" "${STAGE_DIR:?}"
 
@@ -30,9 +6,6 @@ log(){ printf '[desktopdata] %s\n' "$*" >&2; }
 
 W="$WORK_DIR/desktopdata"; rm -rf "$W"; mkdir -p "$W"
 
-# File list of a .deb's data member. dpkg-deb where installed; otherwise (a
-# macOS build host has no dpkg) pull data.tar.* out with ar and list it with
-# tar, which detects the compression itself when reading from a file.
 deb_listing(){
 	if command -v dpkg-deb >/dev/null 2>&1; then dpkg-deb -c "$1"; return; fi
 	local m
@@ -46,14 +19,6 @@ icons=0
 
 for deb in "$CACHE_DIR"/*.deb; do
 	[ -e "$deb" ] || continue
-	# 中身を見ずに展開すると 183 個ぶんの展開コストがかかるので、先に
-	# 一覧だけ見て該当するものが無ければ飛ばす。
-	#
-	# 一覧をファイルに落としてから grep する（パイプで直結しない）のは
-	# `set -o pipefail` のため: grep -q は一致した時点で終了し、上流の
-	# dpkg-deb は SIGPIPE で死ぬ。パイプライン全体は失敗扱いになるので、
-	# `if ! ...` と組み合わせると「該当あり」がそのまま「スキップ」に
-	# 化ける（実際それで 0 件になった）。
 	deb_listing "$deb" > "$W/listing.txt" 2>/dev/null || continue
 	if ! grep -qE \
 		'(usr/share/applications/.*\.desktop|usr/share/pixmaps/.*\.png|usr/share/icons/hicolor/[^/]+/apps/.*\.png)$' \
