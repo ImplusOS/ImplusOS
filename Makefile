@@ -320,7 +320,7 @@ RECOVERY_OBJS := \
 
 USERLAND_CFLAGS := \
 	-I. \
-	-IKernel/Source/include \
+	-IKernel/Source/Include \
 	-Ilibc/I_libc/Source/include \
 	-ILibrary/Source \
 	-IVendor \
