@@ -488,7 +488,14 @@ install_payload: all linux_runtime_stage
 	} > $(INSTALL_MANIFEST)
 	@tar -C $(INSTALL_PAYLOAD_ROOT) -czf $(INSTALL_PAYLOAD_TGZ) .
 	@rm -f $(INSTALL_DISK_IMAGE)
-	@dd if=/dev/zero of=$(INSTALL_DISK_IMAGE) bs=1M count=$(INSTALL_DISK_IMAGE_SIZE_MB) status=none
+	@need_kb=0; \
+	for p in EFI BootManager Kernel Userland etc $(if $(filter x86_64,$(ARCH)),lib64 usr); do \
+		[ -e "$(INSTALL_PAYLOAD_ROOT)/$$p" ] || continue; \
+		need_kb=$$((need_kb + $$(du -sk "$(INSTALL_PAYLOAD_ROOT)/$$p" | cut -f1))); \
+	done; \
+	size_mb=$$((need_kb * 9 / 8 / 1024 + 128)); \
+	[ "$$size_mb" -ge "$(INSTALL_DISK_IMAGE_SIZE_MB)" ] || size_mb=$(INSTALL_DISK_IMAGE_SIZE_MB); \
+	dd if=/dev/zero of=$(INSTALL_DISK_IMAGE) bs=1M count=$$size_mb status=none
 	@mformat -i $(INSTALL_DISK_IMAGE) -F -v "IMPLUSOS" ::
 	@PART_IMG=$(INSTALL_DISK_IMAGE); \
 	mmd -i $$PART_IMG ::/EFI; \

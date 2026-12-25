@@ -4,8 +4,8 @@ SELF_DIR  := $(abspath .)
 CHROME_BIN   ?= $(REPO_ROOT)/Userland/Application/Chromium/Resource/chrome
 DOOM_BIN     ?= $(REPO_ROOT)/Userland/Application/Doom/Resource/linuxxdoom-x86_64
 FIREFOX_BIN  ?= $(REPO_ROOT)/Userland/Application/FireFox/Resource/firefox
-FIREFOX_LIBS := $(shell find $(REPO_ROOT)/Userland/Application/FireFox/Resource \
-                     \( -name '*.so' -o -name '*.so.*' \) 2>/dev/null)
+FIREFOX_LIBS := $(shell find "$(REPO_ROOT)/Userland/Application/FireFox/Resource" \
+                     -type f \( -name '*.so' -o -name '*.so.*' \) 2>/dev/null)
 FOREIGN_BINS ?= $(CHROME_BIN) $(DOOM_BIN) $(FIREFOX_BIN) $(FIREFOX_LIBS)
 
 DEBIAN_SUITE    ?= trixie

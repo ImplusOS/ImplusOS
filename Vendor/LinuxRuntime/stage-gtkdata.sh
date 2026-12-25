@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 set -euo pipefail
 : "${CACHE_DIR:?}" "${WORK_DIR:?}" "${STAGE_DIR:?}"
 
