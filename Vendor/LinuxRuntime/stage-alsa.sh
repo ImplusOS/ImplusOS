@@ -2,7 +2,7 @@
 set -euo pipefail
 : "${STAGE_DIR:?}"
 
-log(){ printf '[alsa] %s\n' "$*" >&2; }
+log(){ echo "[alsa] $*" >&2; }
 
 D="$STAGE_DIR/usr/share/alsa"
 mkdir -p "$D"

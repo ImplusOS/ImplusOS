@@ -2,8 +2,8 @@
 set -euo pipefail
 : "${CACHE_DIR:?}" "${WORK_DIR:?}" "${STAGE_DIR:?}"
 
-log(){ printf '[x11data] %s\n' "$*" >&2; }
-die(){ printf '[x11data] ERROR: %s\n' "$*" >&2; exit 1; }
+log(){ echo "[x11data] $*" >&2; }
+die(){ echo "[x11data] ERROR: $*" >&2; exit 1; }
 
 W="$WORK_DIR/x11data"; rm -rf "$W"; mkdir -p "$W"
 

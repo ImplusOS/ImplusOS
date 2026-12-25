@@ -2,8 +2,8 @@
 set -euo pipefail
 : "${CACHE_DIR:?}" "${WORK_DIR:?}" "${STAGE_DIR:?}" "${CERTS_LOCK:?}"
 
-log(){ printf '[certs] %s\n' "$*" >&2; }
-die(){ printf '[certs] ERROR: %s\n' "$*" >&2; exit 1; }
+log(){ echo "[certs] $*" >&2; }
+die(){ echo "[certs] ERROR: $*" >&2; exit 1; }
 
 W="$WORK_DIR/certs"; rm -rf "$W"; mkdir -p "$W"
 while IFS=$'\t' read -r pkg ver url sha; do
@@ -26,7 +26,7 @@ mkdir -p "${OUT%/*}"
 n=0
 for crt in $(cd "$SRC" && LC_ALL=C ls *.crt); do
 	cat "$SRC/$crt" >> "$OUT.part"
-	[ -n "$(tail -c1 "$SRC/$crt")" ] && printf '\n' >> "$OUT.part"
+	[ -n "$(tail -c1 "$SRC/$crt")" ] && echo >> "$OUT.part"
 	n=$((n+1))
 done
 [ "$n" -gt 0 ] || die "no certificates"

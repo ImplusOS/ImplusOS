@@ -2,8 +2,8 @@
 set -euo pipefail
 : "${CACHE_DIR:?}" "${WORK_DIR:?}" "${STAGE_DIR:?}"
 
-log(){ printf '[xorg] %s\n' "$*" >&2; }
-die(){ printf '[xorg] ERROR: %s\n' "$*" >&2; exit 1; }
+log(){ echo "[xorg] $*" >&2; }
+die(){ echo "[xorg] ERROR: $*" >&2; exit 1; }
 
 W="$WORK_DIR/xorg"; rm -rf "$W"; mkdir -p "$W"
 
@@ -15,7 +15,7 @@ extract(){
 	( cd "$d" && ar x "$2" && \
 	  { tar --zstd -xf data.tar.zst 2>/dev/null || tar -xf data.tar.xz 2>/dev/null || \
 	    tar -xf data.tar.gz 2>/dev/null || die "cannot extract $2"; } )
-	printf '%s' "$d"
+	echo -n "$d"
 }
 
 copy_tree_real(){

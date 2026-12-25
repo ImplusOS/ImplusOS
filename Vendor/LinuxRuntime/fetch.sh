@@ -5,13 +5,13 @@ set -euo pipefail
 VERIFY_ONLY=0
 [ "${1:-}" = "--verify-only" ] && VERIFY_ONLY=1
 
-log(){ printf '[fetch] %s\n' "$*" >&2; }
+log(){ echo "[fetch] $*" >&2; }
 
 sha256_of(){
 	if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
 	else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
-die(){ printf '[fetch] ERROR: %s\n' "$*" >&2; exit 1; }
+die(){ echo "[fetch] ERROR: $*" >&2; exit 1; }
 
 [ -r "$LOCKFILE" ] || die "no lockfile: $LOCKFILE (run 'make resolve' first)"
 mkdir -p "$CACHE_DIR"

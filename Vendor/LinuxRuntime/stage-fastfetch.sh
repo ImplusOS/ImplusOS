@@ -2,8 +2,8 @@
 set -euo pipefail
 : "${CACHE_DIR:?}" "${WORK_DIR:?}" "${STAGE_DIR:?}"
 
-log(){ printf '[fastfetch] %s\n' "$*" >&2; }
-die(){ printf '[fastfetch] ERROR: %s\n' "$*" >&2; exit 1; }
+log(){ echo "[fastfetch] $*" >&2; }
+die(){ echo "[fastfetch] ERROR: $*" >&2; exit 1; }
 
 W="$WORK_DIR/fastfetch"; rm -rf "$W"; mkdir -p "$W"
 
@@ -15,7 +15,7 @@ extract(){
 	( cd "$d" && ar x "$2" && \
 	  { tar --zstd -xf data.tar.zst 2>/dev/null || tar -xf data.tar.xz 2>/dev/null || \
 	    tar -xf data.tar.gz 2>/dev/null || die "cannot extract $2"; } )
-	printf '%s' "$d"
+	echo -n "$d"
 }
 
 FFDEB="$(deb_of fastfetch)"; [ -n "$FFDEB" ] || die "fastfetch deb not in cache (run 'make fetch')"

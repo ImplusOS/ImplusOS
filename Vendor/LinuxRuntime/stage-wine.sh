@@ -2,8 +2,8 @@
 set -euo pipefail
 : "${WORK_DIR:?}" "${STAGE_DIR:?}"
 
-log(){ printf '[wine] %s\n' "$*" >&2; }
-die(){ printf '[wine] ERROR: %s\n' "$*" >&2; exit 1; }
+log(){ echo "[wine] $*" >&2; }
+die(){ echo "[wine] ERROR: $*" >&2; exit 1; }
 
 EX="$WORK_DIR/stage-extract"
 W="$WORK_DIR/wine"
@@ -77,7 +77,7 @@ ZLIB_OUT="$STAGE_DIR/usr/lib/x86_64-linux-gnu/wine/x86_64-windows/zlib1.dll"
 lfanew=$(od -An -t u4 -j 60 -N 4 "$ZLIB_DLL" | tr -d ' ')
 [ "$lfanew" -ge 96 ] || die "zlib1.dll: PE header at $lfanew leaves no DOS stub to sign"
 install -m 0644 "$ZLIB_DLL" "$ZLIB_OUT"
-printf 'Wine builtin DLL\0' | dd of="$ZLIB_OUT" bs=1 seek=64 conv=notrunc status=none
+echo -ne 'Wine builtin DLL\0' | dd of="$ZLIB_OUT" bs=1 seek=64 conv=notrunc status=none
 
 install -m 0644 "$UNION"/usr/share/fonts/truetype/liberation/Liberation*.ttf \
 	"$STAGE_DIR/usr/share/wine/fonts/"
@@ -87,7 +87,7 @@ awk '
 	function map(to, names,   n, i, a) {
 		n = split(names, a, ",")
 		for (i = 1; i <= n; i++)
-			printf "HKCU,Software\\Wine\\Fonts\\Replacements,\"%s\",2,\"%s\"\n", a[i], to
+			print "HKCU,Software\\Wine\\Fonts\\Replacements,\"" a[i] "\",2,\"" to "\""
 	}
 	{ print }
 	$0 == "[Fonts]" {
@@ -124,7 +124,7 @@ if [ -n "${WINE32_LOCK:-}" ] && [ -r "$WINE32_LOCK" ]; then
 	lfanew=$(od -An -t u4 -j 60 -N 4 "$ZLIB32" | tr -d ' ')
 	[ "$lfanew" -ge 96 ] || die "i686 zlib1.dll: PE header at $lfanew leaves no DOS stub to sign"
 	install -m 0644 "$ZLIB32" "$DST32/zlib1.dll"
-	printf 'Wine builtin DLL\0' | dd of="$DST32/zlib1.dll" bs=1 seek=64 conv=notrunc status=none
+	echo -ne 'Wine builtin DLL\0' | dd of="$DST32/zlib1.dll" bs=1 seek=64 conv=notrunc status=none
 	log "staged $(ls "$DST32" | wc -l | tr -d ' ') i386 PE modules (WoW64) under $DST32"
 else
 	log "no WINE32_LOCK: 32-bit Windows programs (WoW64) will not run"

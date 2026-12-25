@@ -2,8 +2,8 @@
 set -euo pipefail
 : "${CACHE_DIR:?}" "${WORK_DIR:?}" "${LOCKFILE:?}" "${CLOSURE:?}" "${LICENSE_DIR:?}" "${STAGE_DIR:?}"
 
-log(){ printf '[stage] %s\n' "$*" >&2; }
-die(){ printf '[stage] ERROR: %s\n' "$*" >&2; exit 1; }
+log(){ echo "[stage] $*" >&2; }
+die(){ echo "[stage] ERROR: $*" >&2; exit 1; }
 
 [ -r "$LOCKFILE" ] || die "no lockfile (run 'make resolve')"
 [ -r "$CLOSURE" ]  || die "no closure.txt (run 'make resolve')"
@@ -36,9 +36,9 @@ find_real(){
 	while IFS= read -r f; do
 		if [ -L "$f" ]; then
 			local t; t="$(readlink -f "$f" 2>/dev/null || true)"
-			[ -n "$t" ] && [ -e "$t" ] && { printf '%s' "$t"; return 0; }
+			[ -n "$t" ] && [ -e "$t" ] && { echo -n "$t"; return 0; }
 		elif [ -f "$f" ]; then
-			printf '%s' "$f"; return 0
+			echo -n "$f"; return 0
 		fi
 	done < <(find "$EX" -name "$want" 2>/dev/null)
 	return 1

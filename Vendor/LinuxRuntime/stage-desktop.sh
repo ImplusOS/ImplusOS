@@ -2,7 +2,7 @@
 set -euo pipefail
 : "${CACHE_DIR:?}" "${WORK_DIR:?}" "${STAGE_DIR:?}"
 
-log(){ printf '[desktopdata] %s\n' "$*" >&2; }
+log(){ echo "[desktopdata] $*" >&2; }
 
 W="$WORK_DIR/desktopdata"; rm -rf "$W"; mkdir -p "$W"
 

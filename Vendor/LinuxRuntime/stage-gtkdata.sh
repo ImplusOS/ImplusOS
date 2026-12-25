@@ -1,8 +1,8 @@
 set -euo pipefail
 : "${CACHE_DIR:?}" "${WORK_DIR:?}" "${STAGE_DIR:?}"
 
-log(){ printf '[gtkdata] %s\n' "$*" >&2; }
-die(){ printf '[gtkdata] ERROR: %s\n' "$*" >&2; exit 1; }
+log(){ echo "[gtkdata] $*" >&2; }
+die(){ echo "[gtkdata] ERROR: $*" >&2; exit 1; }
 
 W="$WORK_DIR/gtkdata"; rm -rf "$W"; mkdir -p "$W"
 
@@ -16,7 +16,7 @@ extract(){
 	( cd "$d" && ar x "$2" && \
 	  { tar --zstd -xf data.tar.zst 2>/dev/null || tar -xf data.tar.xz 2>/dev/null || \
 	    tar -xf data.tar.gz 2>/dev/null || die "cannot extract $2"; } )
-	printf '%s' "$d"
+	echo -n "$d"
 }
 
 EXDEB="$(deb_of gtk-3-examples)"; [ -n "$EXDEB" ] || die "gtk-3-examples deb not in cache"
