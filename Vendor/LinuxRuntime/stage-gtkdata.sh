@@ -59,6 +59,17 @@ else
 	log "WARN: fonts-dejavu-core not in cache; Pango will have no font"
 fi
 
+LDEB="$(deb_of fonts-liberation)"
+if [ -n "$LDEB" ]; then
+	ldir="$(extract fonts-liberation "$LDEB")"
+	dst="$STAGE_DIR/usr/share/fonts/truetype/liberation"
+	mkdir -p "$dst"
+	find "$ldir" -name 'LiberationMono-*.ttf' -exec install -m 0644 {} "$dst/" \;
+	log "staged $(ls "$dst" | wc -l) Liberation Mono ttf"
+else
+	log "WARN: fonts-liberation not in cache; no fixed-width font"
+fi
+
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 JPDIR="$STAGE_DIR/usr/share/fonts/truetype/notojp"
 if [ -f "$REPO_ROOT/BootManager/Source/Resource/Fonts/NotoSansJP-Regular.ttf" ]; then
@@ -80,7 +91,7 @@ cat > "$STAGE_DIR/etc/fonts/fonts.conf" <<'XML'
   <match target="pattern"><test name="family"><string>sans-serif</string></test>
     <edit name="family" mode="prepend" binding="strong"><string>DejaVu Sans</string></edit></match>
   <match target="pattern"><test name="family"><string>monospace</string></test>
-    <edit name="family" mode="prepend" binding="strong"><string>DejaVu Sans Mono</string></edit></match>
+    <edit name="family" mode="prepend" binding="strong"><string>Liberation Mono</string></edit></match>
   <match target="pattern"><test name="family"><string>serif</string></test>
     <edit name="family" mode="prepend" binding="strong"><string>DejaVu Serif</string></edit></match>
   <match target="pattern"><edit name="family" mode="append" binding="weak"><string>DejaVu Sans</string></edit></match>
@@ -89,7 +100,7 @@ cat > "$STAGE_DIR/etc/fonts/fonts.conf" <<'XML'
     <edit name="family" mode="prepend" binding="strong"><string>Noto Sans JP</string></edit></match>
   <alias><family>sans-serif</family><prefer><family>Noto Sans JP</family><family>DejaVu Sans</family></prefer></alias>
   <alias><family>serif</family><prefer><family>Noto Sans JP</family><family>DejaVu Serif</family></prefer></alias>
-  <alias><family>monospace</family><prefer><family>DejaVu Sans Mono</family><family>Noto Sans JP</family></prefer></alias>
+  <alias><family>monospace</family><prefer><family>Liberation Mono</family><family>Noto Sans JP</family></prefer></alias>
   <!-- lang を立てない呼び出しでもフォールバック列に日本語 TTF を並べる。 -->
   <match target="pattern"><edit name="family" mode="append" binding="weak"><string>Noto Sans JP</string></edit></match>
 </fontconfig>

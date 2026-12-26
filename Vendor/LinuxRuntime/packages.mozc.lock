@@ -1,0 +1,14 @@
+# packages.mozc.lock — Vendor/LinuxRuntime (hand-pinned; resolve.sh does not touch it)
+#
+# The Japanese conversion engine: mozc_server, the line-based helper written for
+# Emacs that com.ImplusOS.inputmethod talks to, and the libraries of theirs
+# that nothing else in the runtime uses. libabsl20240722 is in packages.lock
+# too, but only the parts the other programs link against are staged from there. mozc-server also declares GTK 2,
+# but only its candidate window (mozc_renderer) uses it; the window manager
+# draws the candidates here, so neither the renderer nor GTK 2 is staged.
+# Same snapshot as packages.lock. Staged by stage-mozc.sh.
+# columns: <package>\t<version>\t<deb-url>\t<sha256>
+emacs-mozc-bin	2.29.5160.102+dfsg-1.4	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/m/mozc/emacs-mozc-bin_2.29.5160.102+dfsg-1.4_amd64.deb	5dcbedd8acd484f14eab4776e1930b1c6225f4f38ffc1b6e0f90706661caaff9
+mozc-server	2.29.5160.102+dfsg-1.4	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/m/mozc/mozc-server_2.29.5160.102+dfsg-1.4_amd64.deb	c0d4af07d105bfc13dc35af42ece183f6c78b5ab0238139192fce589e4badf9b
+libprotobuf32t64	3.21.12-11	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/p/protobuf/libprotobuf32t64_3.21.12-11_amd64.deb	a7e15ca09eabf1011b25ec25f6623a7bf6016a893a206a473875c7c7aaebe20c
+libabsl20240722	20240722.0-4	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/a/abseil/libabsl20240722_20240722.0-4_amd64.deb	78c6d7692890990a27cb1d5bbd95b7bfe47a4183ffafec5b30f689f9b58ec6f7

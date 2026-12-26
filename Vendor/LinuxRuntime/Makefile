@@ -18,15 +18,18 @@ LICENSE_DIR := $(SELF_DIR)/LICENSES
 LOCKFILE  := $(SELF_DIR)/packages.lock
 WINE32_LOCK := $(SELF_DIR)/packages.wine32.lock
 CERTS_LOCK  := $(SELF_DIR)/packages.certs.lock
+LOCALE_LOCK := $(SELF_DIR)/packages.locale.lock
+MOZC_LOCK   := $(SELF_DIR)/packages.mozc.lock
+STORAGE_LOCK := $(SELF_DIR)/packages.storage.lock
 CLOSURE   := $(SELF_DIR)/closure.txt
 SEED      := $(SELF_DIR)/packages.seed.txt
 
 STAGE_DIR ?= $(REPO_ROOT)/Build/x86_64/LinuxRuntime/stage
 
-.PHONY: all resolve fetch stage gtkdata xorgdata fastfetchdata xtermdata x11data alsadata desktopdata winedata certdata locale verify clean help
+.PHONY: all resolve fetch stage gtkdata xorgdata fastfetchdata xtermdata x11data alsadata desktopdata winedata certdata mozcdata storagedata locale verify clean help
 
 help:
-	@echo "targets: resolve | fetch | stage STAGE_DIR=<d> | gtkdata STAGE_DIR=<d> | xorgdata STAGE_DIR=<d> | fastfetchdata STAGE_DIR=<d> | xtermdata STAGE_DIR=<d> | x11data STAGE_DIR=<d> | alsadata STAGE_DIR=<d> | desktopdata STAGE_DIR=<d> | winedata STAGE_DIR=<d> | locale STAGE_DIR=<d> | verify | clean"
+	@echo "targets: resolve | fetch | stage STAGE_DIR=<d> | gtkdata STAGE_DIR=<d> | xorgdata STAGE_DIR=<d> | fastfetchdata STAGE_DIR=<d> | xtermdata STAGE_DIR=<d> | x11data STAGE_DIR=<d> | alsadata STAGE_DIR=<d> | desktopdata STAGE_DIR=<d> | winedata STAGE_DIR=<d> | mozcdata STAGE_DIR=<d> | storagedata STAGE_DIR=<d> | locale STAGE_DIR=<d> | verify | clean"
 	@echo "vars:    DEBIAN_SUITE=$(DEBIAN_SUITE) DEBIAN_SNAPSHOT=$(DEBIAN_SNAPSHOT)"
 	@echo "         FOREIGN_BINS=$(FOREIGN_BINS)"
 
@@ -81,6 +84,16 @@ certdata: stage
 	CACHE_DIR='$(CACHE_DIR)' WORK_DIR='$(WORK_DIR)' STAGE_DIR='$(STAGE_DIR)' \
 	  CERTS_LOCK='$(CERTS_LOCK)' LICENSE_DIR='$(LICENSE_DIR)' ./stage-certs.sh
 
+mozcdata: stage
+	CACHE_DIR='$(CACHE_DIR)' LOCKFILE='$(MOZC_LOCK)' ./fetch.sh
+	CACHE_DIR='$(CACHE_DIR)' WORK_DIR='$(WORK_DIR)' STAGE_DIR='$(STAGE_DIR)' \
+	  MOZC_LOCK='$(MOZC_LOCK)' LICENSE_DIR='$(LICENSE_DIR)' ./stage-mozc.sh
+
+storagedata: stage
+	CACHE_DIR='$(CACHE_DIR)' LOCKFILE='$(STORAGE_LOCK)' ./fetch.sh
+	CACHE_DIR='$(CACHE_DIR)' WORK_DIR='$(WORK_DIR)' STAGE_DIR='$(STAGE_DIR)' \
+	  STORAGE_LOCK='$(STORAGE_LOCK)' LICENSE_DIR='$(LICENSE_DIR)' ./stage-storage.sh
+
 alsadata: stage
 	STAGE_DIR='$(STAGE_DIR)' ./stage-alsa.sh
 
@@ -88,7 +101,9 @@ GLIBC_LOCALEDEF := $(shell localedef --help 2>&1 | grep -q -- '--prefix' && echo
 
 locale:
 ifneq ($(GLIBC_LOCALEDEF),yes)
-	@echo "WARN: glibc localedef not found on host ($$(uname -s)); C.UTF-8 locale-archive NOT staged" >&2
+	CACHE_DIR='$(CACHE_DIR)' LOCKFILE='$(LOCALE_LOCK)' ./fetch.sh
+	CACHE_DIR='$(CACHE_DIR)' WORK_DIR='$(WORK_DIR)' STAGE_DIR='$(STAGE_DIR)' \
+	  LOCALE_LOCK='$(LOCALE_LOCK)' LOCKFILE='$(LOCKFILE)' ./stage-locale.sh
 else
 	@mkdir -p '$(STAGE_DIR)/usr/lib/locale'
 	localedef -i C -f UTF-8 --no-archive '$(STAGE_DIR)/usr/lib/locale/C.UTF-8' || true

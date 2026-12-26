@@ -1,0 +1,8 @@
+# packages.locale.lock — Vendor/LinuxRuntime (hand-pinned; resolve.sh does not touch it)
+#
+# libc-bin, from which only the compiled C.UTF-8 locale is staged. Used when the
+# build machine has no glibc localedef, such as macOS. Without it LC_ALL=C.UTF-8
+# falls back to the plain C locale and Xlib programs drop every character that
+# is not ASCII. The version must match libc6 in packages.lock.
+# columns: <package>\t<version>\t<deb-url>\t<sha256>
+libc-bin	2.41-12	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/g/glibc/libc-bin_2.41-12_amd64.deb	080c96ab4db45e2895253973f67636f2426b2fbfc837a37e7e1d75eef311e153

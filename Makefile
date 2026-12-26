@@ -315,7 +315,18 @@ USERLAND_APP_C_SRCS := \
 	Userland/API/Source/XSession.c \
 	Userland/API/Source/X11Wire.c \
 	Userland/API/Source/LinuxEnv.c \
-	Userland/API/Source/Session.c
+	Userland/API/Source/Session.c \
+	Userland/API/Source/Settings.c \
+	Userland/API/Source/Accounts.c \
+	Userland/API/Source/Clipboard.c \
+	Userland/API/Source/XClipboard.c \
+	Userland/API/Source/Deflate.c \
+	Userland/API/Source/Language.c \
+	Userland/API/Source/Broker.c \
+	Userland/API/Source/Firewall.c \
+	Userland/API/Source/Png.c \
+	Userland/API/Source/TimeZone.c \
+	Userland/API/Source/Keymap.c
 
 USERLAND_INIT_OBJS := \
 	$(patsubst Userland/Source/%.c,$(BUILD_DIR)/Userland/%.o,$(filter Userland/Source/%.c,$(USERLAND_C_SRCS))) \
@@ -368,7 +379,7 @@ vendor_libs:
 
 linux_runtime_stage:
 ifeq ($(LINUX_RUNTIME_SHIP),1)
-	@$(MAKE) -C $(LINUX_RUNTIME_DIR) stage gtkdata xorgdata fastfetchdata xtermdata x11data alsadata desktopdata winedata certdata locale \
+	@$(MAKE) -C $(LINUX_RUNTIME_DIR) stage gtkdata xorgdata fastfetchdata xtermdata x11data alsadata desktopdata winedata certdata mozcdata storagedata locale \
 		STAGE_DIR="$(abspath $(LINUX_RUNTIME_STAGE))" \
 		CHROME_BIN="$(abspath Userland/Application/Chromium/Resource/chrome)"
 endif
@@ -381,7 +392,16 @@ app_build: vendor_libs $(USERLAND_INIT_OBJS) $(BUILD_DIR)/Userland/API/UI.o \
 	$(BUILD_DIR)/Userland/API/XSession.o $(BUILD_DIR)/Userland/API/X11Wire.o \
 	$(BUILD_DIR)/Userland/API/Theme.o \
 	$(BUILD_DIR)/Userland/API/LinuxEnv.o \
-	$(BUILD_DIR)/Userland/API/Session.o
+	$(BUILD_DIR)/Userland/API/Session.o $(BUILD_DIR)/Userland/API/Settings.o \
+	$(BUILD_DIR)/Userland/API/Accounts.o \
+	$(BUILD_DIR)/Userland/API/Clipboard.o \
+	$(BUILD_DIR)/Userland/API/XClipboard.o \
+	$(BUILD_DIR)/Userland/API/Deflate.o \
+	$(BUILD_DIR)/Userland/API/Language.o \
+	$(BUILD_DIR)/Userland/API/Broker.o \
+	$(BUILD_DIR)/Userland/API/Firewall.o \
+	$(BUILD_DIR)/Userland/API/Png.o \
+	$(BUILD_DIR)/Userland/API/TimeZone.o $(BUILD_DIR)/Userland/API/Keymap.o
 	@set -e; \
 	for dir in $(APP_DIRS); do \
 			$(MAKE) -C $$dir \
