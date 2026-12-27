@@ -33,3 +33,7 @@
 	path = Userland
 	url = https://github.com/ImplusOS/Userland-Common.git
 	branch = main
+[submodule "Vendor/Library/mbedtls"]
+	path = Vendor/Library/mbedtls
+	url = https://github.com/Mbed-TLS/mbedtls.git
+	branch = mbedtls-4.1
