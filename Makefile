@@ -320,6 +320,7 @@ USERLAND_APP_C_SRCS := \
 	Userland/API/Source/Accounts.c \
 	Userland/API/Source/Clipboard.c \
 	Userland/API/Source/XClipboard.c \
+	Userland/API/Source/XSettings.c \
 	Userland/API/Source/Deflate.c \
 	Userland/API/Source/Language.c \
 	Userland/API/Source/Broker.c \
@@ -396,7 +397,7 @@ app_build: vendor_libs $(USERLAND_INIT_OBJS) $(BUILD_DIR)/Userland/API/UI.o \
 	$(BUILD_DIR)/Userland/API/Session.o $(BUILD_DIR)/Userland/API/Settings.o \
 	$(BUILD_DIR)/Userland/API/Accounts.o \
 	$(BUILD_DIR)/Userland/API/Clipboard.o \
-	$(BUILD_DIR)/Userland/API/XClipboard.o \
+	$(BUILD_DIR)/Userland/API/XClipboard.o $(BUILD_DIR)/Userland/API/XSettings.o \
 	$(BUILD_DIR)/Userland/API/Deflate.o \
 	$(BUILD_DIR)/Userland/API/Language.o \
 	$(BUILD_DIR)/Userland/API/Broker.o \
