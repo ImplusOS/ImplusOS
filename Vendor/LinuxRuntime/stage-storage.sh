@@ -6,16 +6,28 @@ PROGRAMS="ntfs-3g ntfsfix ntfslabel mkntfs grub-mount fsapfsmount
 	mke2fs e2fsck tune2fs resize2fs dumpe2fs mkfs.fat fsck.fat
 	mkfs.exfat fsck.exfat btrfs mkfs.btrfs xfs_repair mkfs.xfs xfs_db
 	sshfs ssh sftp scp ssh-keygen smbnetfs dropbear dropbearkey bwrap
-	gocryptfs fusermount3 cryptsetup"
+	gocryptfs fusermount3 cryptsetup lklfuse"
 
 log(){ echo "[storage] $*" >&2; }
 die(){ echo "[storage] ERROR: $*" >&2; exit 1; }
 
+HERE="$(cd "$(dirname "$0")" && pwd)"
 W="$WORK_DIR/storage"; rm -rf "$W"; mkdir -p "$W"
 while IFS=$'\t' read -r pkg ver url sha; do
 	case "$pkg" in ''|\#*) continue ;; esac
 	deb="$CACHE_DIR/${url##*/}"
 	[ -s "$deb" ] || die "missing $deb for $pkg (make -C Vendor/LinuxRuntime storagedata fetches it)"
+	case "$deb" in *.nar.zst)
+		mkdir -p "$W/usr/bin"
+		zstd -dcq "$deb" | python3 -I "$HERE/unpack-nar.py" "$W/usr/bin" bin/lklfuse ||
+			die "cannot extract $deb (is zstd installed?)"
+		chmod 0755 "$W/usr/bin/lklfuse"
+		if [ -n "${LICENSE_DIR:-}" ]; then
+			mkdir -p "$LICENSE_DIR"
+			cp -f "$HERE/$pkg.copyright" "$LICENSE_DIR/$pkg.copyright"
+		fi
+		continue ;;
+	esac
 	( cd "$W" && ar x "$deb" && { tar -xf data.tar.xz 2>/dev/null || tar --zstd -xf data.tar.zst; } ) ||
 		die "cannot extract $deb"
 	if [ -n "${LICENSE_DIR:-}" ] && [ -f "$W/usr/share/doc/$pkg/copyright" ]; then

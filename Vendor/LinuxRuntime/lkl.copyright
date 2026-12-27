@@ -1,0 +1,10 @@
+lklfuse, the Linux Kernel Library as a FUSE filesystem
+
+Program:  https://cache.nixos.org, package lkl-2025-11-13 of NixOS 26.11,
+          unchanged; the exact file is named in packages.storage.lock
+Source:   https://github.com/lkl/linux
+          commit 9c51103caa1481493ebbbaf858f016e7f25ab921
+Recipe:   https://github.com/NixOS/nixpkgs, pkgs/by-name/lk/lkl/package.nix
+
+License:  GPL-2.0 WITH Linux-syscall-note
+          https://github.com/lkl/linux/blob/9c51103caa1481493ebbbaf858f016e7f25ab921/COPYING

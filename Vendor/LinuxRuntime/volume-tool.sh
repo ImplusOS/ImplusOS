@@ -8,14 +8,34 @@ finish(){
 	exit "$1"
 }
 
+linux_driver(){
+	/lib64/ld-linux-x86-64.so.2 /usr/bin/lklfuse "$DEVICE" "$TARGET" \
+		-o "type=$TYPE,allow_other,default_permissions$1" && $b mountpoint -q "$TARGET"
+}
+
+grub_driver(){
+	grub-mount "$DEVICE" "$TARGET" && $b mount -o remount,allow_other "$TARGET" &&
+		$b mount -o remount,ro "$TARGET"
+}
+
+wait_for_driver(){
+	tries=0
+	while $b pgrep -f "/usr/bin/lklfuse $DEVICE " >/dev/null && [ $tries -lt 300 ]; do
+		$b sleep 0.1
+		tries=$((tries + 1))
+	done
+}
+
 connect(){
 	case "$TYPE" in
 	ntfs)
 		ntfs-3g -o "allow_other,uid=$OWNER,gid=$OWNER" "$DEVICE" "$TARGET" ||
 			ntfs-3g -o "ro,allow_other,uid=$OWNER,gid=$OWNER" "$DEVICE" "$TARGET" ;;
-	btrfs|xfs|hfsplus|f2fs)
-		grub-mount "$DEVICE" "$TARGET" && $b mount -o remount,allow_other "$TARGET" &&
-			$b mount -o remount,ro "$TARGET" ;;
+	btrfs|xfs)
+		linux_driver "" ||
+			{ linux_driver ",ro" && $b mount -o remount,ro "$TARGET"; } || grub_driver ;;
+	hfsplus|f2fs)
+		grub_driver ;;
 	apfs)
 		fsapfsmount -X allow_other "$DEVICE" "$TARGET" >/dev/null &&
 			$b mount -o remount,ro "$TARGET" ;;
@@ -108,7 +128,7 @@ mount)
 	connect || finish $FAILED
 	exit 0 ;;
 eject)
-	why=$($b umount "$TARGET" 2>&1) && finish 0
+	why=$($b umount "$TARGET" 2>&1) && { wait_for_driver; finish 0; }
 	case "$why" in *busy*) exit $BUSY ;; esac
 	exit $FAILED ;;
 format)
