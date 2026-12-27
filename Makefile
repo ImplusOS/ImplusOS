@@ -76,7 +76,6 @@ RECOVERY_INIT_ELF := $(BUILD_DIR)/RecoveryEnvironment/Userland.ELF
 
 INSTALL_PAYLOAD_DIR  := $(BUILD_DIR)/InstallPayload
 INSTALL_PAYLOAD_ROOT := $(INSTALL_PAYLOAD_DIR)/root
-INSTALL_PAYLOAD_TGZ  := $(INSTALL_PAYLOAD_DIR)/ImplusOS-root.tar.gz
 INSTALL_DISK_IMAGE   := $(INSTALL_PAYLOAD_DIR)/ImplusOS-install.img
 INSTALL_MANIFEST     := $(INSTALL_PAYLOAD_DIR)/MANIFEST.txt
 INSTALL_DISK_IMAGE_SIZE_MB ?= 2560
@@ -292,7 +291,13 @@ USERLAND_C_SRCS := \
 	libc/I_libc/Source/src/sys/$(ARCH)/setjmp.c \
 	$(LIBRARY_C_SRCS) \
 	Userland/Source/Userland.c \
-	Userland/Source/Syscalls.c
+	Userland/Source/DiskUnlock.c \
+	Userland/Source/Syscalls.c \
+	Userland/API/Source/Keymap.c \
+	Userland/API/Source/Language.c \
+	Userland/API/Source/Luks.c \
+	Userland/API/Source/LuksDisk.c \
+	Userland/API/Source/LuksJson.c
 
 USERLAND_APP_C_SRCS := \
 	libc/I_libc/Source/src/assert.c \
@@ -328,7 +333,10 @@ USERLAND_APP_C_SRCS := \
 	Userland/API/Source/Power.c \
 	Userland/API/Source/Png.c \
 	Userland/API/Source/TimeZone.c \
-	Userland/API/Source/Keymap.c
+	Userland/API/Source/Keymap.c \
+	Userland/API/Source/Luks.c \
+	Userland/API/Source/LuksDisk.c \
+	Userland/API/Source/LuksJson.c
 
 USERLAND_INIT_OBJS := \
 	$(patsubst Userland/Source/%.c,$(BUILD_DIR)/Userland/%.o,$(filter Userland/Source/%.c,$(USERLAND_C_SRCS))) \
@@ -345,6 +353,8 @@ USERLAND_APP_OBJS := \
 
 RECOVERY_OBJS := \
 	$(BUILD_DIR)/RecoveryEnvironment/Recovery.o \
+	$(BUILD_DIR)/RecoveryEnvironment/Install.o \
+	$(BUILD_DIR)/RecoveryEnvironment/Fat32Image.o \
 	$(USERLAND_APP_OBJS)
 
 USERLAND_CFLAGS := \
@@ -405,6 +415,8 @@ app_build: vendor_libs $(USERLAND_INIT_OBJS) $(BUILD_DIR)/Userland/API/UI.o \
 	$(BUILD_DIR)/Userland/API/Power.o \
 	$(BUILD_DIR)/Userland/API/Png.o \
 	$(BUILD_DIR)/Userland/API/TimeZone.o $(BUILD_DIR)/Userland/API/Keymap.o \
+	$(BUILD_DIR)/Userland/API/Luks.o $(BUILD_DIR)/Userland/API/LuksDisk.o \
+	$(BUILD_DIR)/Userland/API/LuksJson.o \
 	$(BUILD_DIR)/Userland/API/Tls.o $(BUILD_DIR)/Userland/API/Http.o
 	@set -e; \
 	for dir in $(APP_DIRS); do \
@@ -575,7 +587,6 @@ install_payload: all linux_runtime_stage
 	@{ \
 		find $(INSTALL_PAYLOAD_ROOT) -type f | sort | sed 's#^$(INSTALL_PAYLOAD_ROOT)/#/#'; \
 	} > $(INSTALL_MANIFEST)
-	@tar -C $(INSTALL_PAYLOAD_ROOT) -czf $(INSTALL_PAYLOAD_TGZ) .
 	@rm -f $(INSTALL_DISK_IMAGE)
 	@need_kb=0; \
 	for p in EFI BootManager Kernel Userland etc $(if $(filter x86_64,$(ARCH)),lib64 usr); do \
@@ -631,7 +642,7 @@ image: install_payload recovery_build
 		$(IMAGE_STAGE_DIR)/BootManager/Resource
 	@cp $(KERNEL_ELF) $(IMAGE_STAGE_DIR)/Kernel/Kernel_Main.ELF
 	@cp $(RECOVERY_INIT_ELF) $(IMAGE_STAGE_DIR)/Userland/Userland.ELF
-	@cp $(INSTALL_PAYLOAD_TGZ) $(IMAGE_STAGE_DIR)/Recovery/ImplusOS-root.tar.gz
+	@cp $(USERLAND_INIT_ELF) $(IMAGE_STAGE_DIR)/Recovery/Userland.ELF
 	@cp $(INSTALL_DISK_IMAGE) $(IMAGE_STAGE_DIR)/Recovery/ImplusOS-install.img
 	@cp $(INSTALL_MANIFEST) $(IMAGE_STAGE_DIR)/Recovery/MANIFEST.txt
 	@cp -a $(BOOT_RESOURCE_DIR)/* $(IMAGE_STAGE_DIR)/BootManager/Resource/
