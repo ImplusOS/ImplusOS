@@ -2,5 +2,8 @@
 # The Mozilla CA bundle Debian ships. No ELF in the runtime links against it,
 # so the closure resolver never finds it, yet every TLS client that trusts
 # the system store reads it: Wine's crypt32 (Root store), OpenSSL and GnuTLS.
+# netbase holds /etc/services and /etc/protocols, which getservbyname() and
+# getprotobyname() read. It is data as well, so the resolver does not find it.
 # columns: <package>\t<version>\t<deb-url>\t<sha256>
 ca-certificates	20250419	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/c/ca-certificates/ca-certificates_20250419_all.deb	ef590f89563aa4b46c8260d49d1cea0fc1b181d19e8df3782694706adf05c184
+netbase	6.5	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/n/netbase/netbase_6.5_all.deb	76bafa92947ebd37b0a6f9ec6570412041f56edebc1c66d323731216d318471e

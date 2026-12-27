@@ -32,3 +32,9 @@ done
 [ "$n" -gt 0 ] || die "no certificates"
 mv "$OUT.part" "$OUT"
 log "staged $n CA certificates as $OUT ($(wc -c < "$OUT" | tr -d ' ') bytes)"
+
+for name in services protocols rpc ethertypes; do
+	[ -s "$W/etc/$name" ] || die "no etc/$name in netbase"
+	cp -f "$W/etc/$name" "$STAGE_DIR/etc/$name"
+done
+log "staged the names of network services and protocols"
