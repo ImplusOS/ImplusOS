@@ -13,6 +13,7 @@ Userland/Application/BusyBox/Resource/busybox
 Userland/Application/Chromium/Resource
 Userland/Application/Doom
 /test/
+/Keys/
 
 Vendor/LinuxRuntime/cache/
 Vendor/LinuxRuntime/.work/

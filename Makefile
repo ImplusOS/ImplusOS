@@ -10,7 +10,7 @@ export MTOOLSRC := /dev/null
 
 .PHONY: all kernel app_build driver_build driver_stage recovery_build install_payload \
         image image_livecd qemu_input_status qemu_vars verify_image verify_usb \
-        run_uefi_usb run_uefi_disk run_uefi_cdrom run_bios_cdrom \
+        signing_keys run_uefi_usb run_uefi_disk run_uefi_cdrom run_bios_cdrom \
         qemu_disks clean edk2_bootloader edk2_bootmanager vendor_libs linux_runtime_stage
 
 HOST_OS := $(shell uname -s 2>/dev/null || echo Unknown)
@@ -186,6 +186,14 @@ define STAGE_DRIVER_ELFS
 	done
 endef
 
+SIGNING_KEYS_DIR := $(CURDIR)/Keys
+SIGNING_KEYS := $(if $(wildcard $(SIGNING_KEYS_DIR)/db.key),$(SIGNING_KEYS_DIR))
+
+define STAGE_FILE_LIST
+	python3 -I $(CURDIR)/Tools/boot_manifest.py --arch $(ARCH) \
+		$(if $(SIGNING_KEYS),--keys "$(SIGNING_KEYS)") $(1)
+endef
+
 BUSYBOX_BIN := Userland/Application/BusyBox/Resource/busybox
 
 AUTOSTART ?=
@@ -297,6 +305,8 @@ USERLAND_C_SRCS := \
 	Userland/API/Source/Language.c \
 	Userland/API/Source/Luks.c \
 	Userland/API/Source/LuksDisk.c \
+	Userland/API/Source/Tpm.c \
+	Userland/API/Source/DiskTpm.c \
 	Userland/API/Source/LuksJson.c
 
 USERLAND_APP_C_SRCS := \
@@ -336,6 +346,8 @@ USERLAND_APP_C_SRCS := \
 	Userland/API/Source/Keymap.c \
 	Userland/API/Source/Luks.c \
 	Userland/API/Source/LuksDisk.c \
+	Userland/API/Source/Tpm.c \
+	Userland/API/Source/DiskTpm.c \
 	Userland/API/Source/LuksJson.c
 
 USERLAND_INIT_OBJS := \
@@ -416,6 +428,7 @@ app_build: vendor_libs $(USERLAND_INIT_OBJS) $(BUILD_DIR)/Userland/API/UI.o \
 	$(BUILD_DIR)/Userland/API/Png.o \
 	$(BUILD_DIR)/Userland/API/TimeZone.o $(BUILD_DIR)/Userland/API/Keymap.o \
 	$(BUILD_DIR)/Userland/API/Luks.o $(BUILD_DIR)/Userland/API/LuksDisk.o \
+	$(BUILD_DIR)/Userland/API/Tpm.o $(BUILD_DIR)/Userland/API/DiskTpm.o \
 	$(BUILD_DIR)/Userland/API/LuksJson.o \
 	$(BUILD_DIR)/Userland/API/Tls.o $(BUILD_DIR)/Userland/API/Http.o
 	@set -e; \
@@ -584,6 +597,7 @@ install_payload: all linux_runtime_stage
 	@cp $(DRIVER_DB_SRC) $(INSTALL_PAYLOAD_ROOT)/Kernel/Driver/DriverDB.txt
 	@find $(INSTALL_PAYLOAD_ROOT) -type f \( -name '*.o' -o -name '*.d' -o -name '*.a' \) -delete
 	@mkdir -p $(INSTALL_PAYLOAD_DIR)
+	@$(call STAGE_FILE_LIST,$(INSTALL_PAYLOAD_ROOT))
 	@{ \
 		find $(INSTALL_PAYLOAD_ROOT) -type f | sort | sed 's#^$(INSTALL_PAYLOAD_ROOT)/#/#'; \
 	} > $(INSTALL_MANIFEST)
@@ -607,11 +621,13 @@ install_payload: all linux_runtime_stage
 	mmd -i $$PART_IMG ::/Userland; \
 	mmd -i $$PART_IMG ::/BootManager; \
 	mmd -i $$PART_IMG ::/BootManager/Resource; \
-	if [ "$(ARCH)" = "x86_64" ]; then mcopy -o -i $$PART_IMG $(BOOTLOADER_EFI) ::/EFI/BOOT/BOOTX64.EFI; fi; \
-	if [ "$(ARCH)" = "arm64" ]; then mcopy -o -i $$PART_IMG $(BOOTLOADER_EFI) ::/EFI/BOOT/BOOTAA64.EFI; fi; \
-	mcopy -o -i $$PART_IMG $(BOOTMANAGER_EFI) ::/EFI/BOOT/BOOTMANAGER.EFI; \
+	if [ "$(ARCH)" = "x86_64" ]; then mcopy -o -i $$PART_IMG $(INSTALL_PAYLOAD_ROOT)/EFI/BOOT/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI; fi; \
+	if [ "$(ARCH)" = "arm64" ]; then mcopy -o -i $$PART_IMG $(INSTALL_PAYLOAD_ROOT)/EFI/BOOT/BOOTAA64.EFI ::/EFI/BOOT/BOOTAA64.EFI; fi; \
+	mcopy -o -i $$PART_IMG $(INSTALL_PAYLOAD_ROOT)/EFI/BOOT/BOOTMANAGER.EFI ::/EFI/BOOT/BOOTMANAGER.EFI; \
+	if [ -d $(INSTALL_PAYLOAD_ROOT)/EFI/Keys ]; then mcopy -s -o -i $$PART_IMG $(INSTALL_PAYLOAD_ROOT)/EFI/Keys ::/EFI/; fi; \
 	mcopy -s -i $$PART_IMG $(BOOT_RESOURCE_DIR) ::/BootManager; \
 	mcopy -o -i $$PART_IMG $(KERNEL_ELF) ::/Kernel/Kernel_Main.ELF; \
+	mcopy -o -i $$PART_IMG $(INSTALL_PAYLOAD_ROOT)/Kernel/Manifest.efi ::/Kernel/Manifest.efi; \
 	mcopy -o -i $$PART_IMG $(USERLAND_INIT_ELF) ::/Userland/Userland.ELF; \
 	mcopy -s -i $$PART_IMG $(INSTALL_PAYLOAD_ROOT)/Userland ::/Userland; \
 	if [ "$(ARCH)" = "x86_64" ]; then \
@@ -630,6 +646,9 @@ install_payload: all linux_runtime_stage
 	$(call STAGE_ROOTFS_FAT,$$PART_IMG) \
 	mcopy -o -i $$PART_IMG $(DRIVER_DB_SRC) ::/Kernel/Driver/DriverDB.txt; \
 
+signing_keys:
+	@python3 -I $(CURDIR)/Tools/secure_boot_keys.py $(SIGNING_KEYS_DIR)
+
 image: install_payload recovery_build
 	@mkdir -p $(IMAGE_DIR)
 	@rm -rf $(LEGACY_IMAGE_LEFTOVERS) $(IMAGE_STAGE_DIR)
@@ -645,12 +664,14 @@ image: install_payload recovery_build
 	@cp $(USERLAND_INIT_ELF) $(IMAGE_STAGE_DIR)/Recovery/Userland.ELF
 	@cp $(INSTALL_DISK_IMAGE) $(IMAGE_STAGE_DIR)/Recovery/ImplusOS-install.img
 	@cp $(INSTALL_MANIFEST) $(IMAGE_STAGE_DIR)/Recovery/MANIFEST.txt
+	@cp $(INSTALL_PAYLOAD_ROOT)/Kernel/Manifest.efi $(IMAGE_STAGE_DIR)/Recovery/Manifest.efi
 	@cp -a $(BOOT_RESOURCE_DIR)/* $(IMAGE_STAGE_DIR)/BootManager/Resource/
 	@cp $(BOOTLOADER_EFI) $(IMAGE_STAGE_DIR)/EFI/BOOT/$(notdir $(BOOTLOADER_EFI))
 	@cp $(BOOTMANAGER_EFI) $(IMAGE_STAGE_DIR)/EFI/BOOT/BOOTMANAGER.EFI
 	@$(call STAGE_DRIVER_ELFS,$(IMAGE_STAGE_DIR))
 	@$(call STAGE_FIRMWARE,$(IMAGE_STAGE_DIR))
 	@cp $(DRIVER_DB_SRC) $(IMAGE_STAGE_DIR)/Kernel/Driver/DriverDB.txt
+	@$(call STAGE_FILE_LIST,$(IMAGE_STAGE_DIR))
 	@$(call MASTER_FAT_IMAGE,$(IMAGE),$(IMAGE_STAGE_DIR))
 
 image_livecd: all linux_runtime_stage
@@ -685,6 +706,7 @@ image_livecd: all linux_runtime_stage
 	@$(call STAGE_DRIVER_ELFS,$(IMAGE_STAGE_DIR))
 	@$(call STAGE_FIRMWARE,$(IMAGE_STAGE_DIR))
 	@cp $(DRIVER_DB_SRC) $(IMAGE_STAGE_DIR)/Kernel/Driver/DriverDB.txt
+	@$(call STAGE_FILE_LIST,$(IMAGE_STAGE_DIR))
 	@$(call MASTER_FAT_IMAGE,$(LIVECD_IMAGE),$(IMAGE_STAGE_DIR))
 
 ifeq ($(ARCH),arm64)
