@@ -5,7 +5,8 @@
 # lklfuse (Btrfs and XFS), grub-mount (read-only: F2FS, HFS+, and what lklfuse
 # refuses), fsapfsmount (read-only), sshfs and smbnetfs. The others format and
 # repair volumes, dropbear is the SSH server, and bubblewrap runs the sandbox
-# command. gocryptfs is behind the encrypted folders; it mounts with fusermount3
+# command. smbd and its helpers share the user's folder with other computers.
+# gocryptfs is behind the encrypted folders; it mounts with fusermount3
 # from fuse3. cryptsetup reads and makes the headers of encrypted (LUKS) disks; the
 # kernel does the encryption.
 # Same snapshot as packages.lock. Staged by stage-storage.sh.
@@ -19,6 +20,7 @@ exfatprogs	1.2.9-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/p
 fuse3	3.17.2-3	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/f/fuse3/fuse3_3.17.2-3_amd64.deb	4866550a235224b538a66fcaf95c8a796b6968d21c6f231086e142350b302eea
 gocryptfs	2.5.1-2+b1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/g/gocryptfs/gocryptfs_2.5.1-2+b1_amd64.deb	fc148da5fe61f1e1fede47c2450ebcc0f750d516bbfe6edd5ec1024d93b4a6d8
 grub-common	2.12-9	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/g/grub2/grub-common_2.12-9_amd64.deb	8ed602eda13469c0f18fb081ca7baf72d13edf97ae9ffaa46b0221f50d7268e8
+libacl1	2.3.2-2+b1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/a/acl/libacl1_2.3.2-2+b1_amd64.deb	08074f01e384bc07c0c2d79a58cf4a6523f71cf75d1808101c79617656c9a39d
 libcrypt1	4.4.38-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libx/libxcrypt/libcrypt1_4.4.38-1_amd64.deb	0ebc144d662e3197982d1bf3a7b8b35ca845e54c68811de0328b1f0d7c67585c
 libdevmapper1.02.1	1.02.205-2	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/l/lvm2/libdevmapper1.02.1_1.02.205-2_amd64.deb	e924e0df8823987f271b7d3a375dc2f8adcd76db66f09d0273043c885edb0af0
 libext2fs2t64	1.47.2-3+b3	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/e/e2fsprogs/libext2fs2t64_1.47.2-3+b3_amd64.deb	f1a46a9e5b1828b45dbc8ab9cf2ba331fd34537cfcac2477b8a06dcd4c3d7cc7
@@ -34,11 +36,13 @@ libjansson4	2.14-2+b3	https://snapshot.debian.org/archive/debian/20250901T000000
 libldb2	2.11.0+samba4.22.3+dfsg-4	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/s/samba/libldb2_2.11.0+samba4.22.3+dfsg-4_amd64.deb	5f29431ad8f6a0b4bf917b193623b417ecef948b5d043843d0b65b15dfee25be
 liblzo2-2	2.10-3+b1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/l/lzo2/liblzo2-2_2.10-3+b1_amd64.deb	f3032201fe2928a87e13f05ce256ff3ac2a7860c7e594dc51ae6d7348a4466ce
 libntfs-3g89t64	2022.10.3-5	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/n/ntfs-3g/libntfs-3g89t64_2022.10.3-5_amd64.deb	e9d61d7b05b794280ff20c25bbd579f5213df44bf1e1a69c77eb9a27adb1a3fe
+libpam0g	1.7.0-5	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/p/pam/libpam0g_1.7.0-5_amd64.deb	4f5bde27d8df2de6ea8990319b42d9974f56a3ba9907ce7296fd0f8964fc9fb1
 libsecret-1-0	0.21.7-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libs/libsecret/libsecret-1-0_0.21.7-1_amd64.deb	949c5428cd3427486ac6c4dfc6d9400ce786c504c02334acc903c873aa52d14f
 libsmbclient0	4.22.3+dfsg-4	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/s/samba/libsmbclient0_4.22.3+dfsg-4_amd64.deb	8cca05c799bdcf26ffef8e1c3ebf961c1b50e974d30ed7233d22870d4447be2a
 libtalloc2	2.4.3+samba4.22.3+dfsg-4	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/s/samba/libtalloc2_2.4.3+samba4.22.3+dfsg-4_amd64.deb	04ffaa1b818b514ab975ee11283d43aae78cd0ca4d04b4074093a69ba26a65c5
 libtdb1	1.4.13+samba4.22.3+dfsg-4	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/s/samba/libtdb1_1.4.13+samba4.22.3+dfsg-4_amd64.deb	a610ee75f4c87c8f951727705abc122d69fd9854dfb28c9b56505d140f60897c
 libtevent0t64	0.16.2+samba4.22.3+dfsg-4	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/s/samba/libtevent0t64_0.16.2+samba4.22.3+dfsg-4_amd64.deb	e23b66246ff8e4fe74286087bcaa0218c359c808b93c1f279dad8cd0843a5eaa
+libtirpc3t64	1.3.6+ds-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libt/libtirpc/libtirpc3t64_1.3.6+ds-1_amd64.deb	ef4536c09bf5063554310e22d586ae90990100ba66d2fe7c35660e9e658913b6
 libtomcrypt1	1.18.2+dfsg-7+b2	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libt/libtomcrypt/libtomcrypt1_1.18.2+dfsg-7+b2_amd64.deb	704174c153914d76b8924f35113042f437abddd7f281da9fca8861defb707a01
 libtommath1	1.3.0-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libt/libtommath/libtommath1_1.3.0-1_amd64.deb	0e6025c5c3c07c7055993eb23fd1eb8e55ec037ef46eca2e7622825e85f56a60
 liburcu8t64	0.15.2-2	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libu/liburcu/liburcu8t64_0.15.2-2_amd64.deb	bf6d8fe515004a491947c72af8ce2c015c5f9b4e8d024b81952ee8f372d507e9
@@ -46,6 +50,8 @@ libwbclient0	4.22.3+dfsg-4	https://snapshot.debian.org/archive/debian/20250901T0
 ntfs-3g	2022.10.3-5	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/n/ntfs-3g/ntfs-3g_2022.10.3-5_amd64.deb	50d9a768a471da7b221765f8d0795457f1da5dcb984f729bfcc5f78eba33db23
 openssh-client	10.0p1-7	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/o/openssh/openssh-client_10.0p1-7_amd64.deb	806444bc63f17e6357934bee66a29e7ccd9c5b8a2204dd8c56085b1840e9d668
 openssh-sftp-server	10.0p1-7	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/o/openssh/openssh-sftp-server_10.0p1-7_amd64.deb	35b88a7ac1fc56ab4cb5c80d5e09cb8702a6a730799bff03747b46d4e284462e
+samba	4.22.3+dfsg-4	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/s/samba/samba_4.22.3+dfsg-4_amd64.deb	eb437c229ad4729f64660badf736cc0e65ab8812b2eea6439ab59bb1ee3278cd
+samba-common-bin	4.22.3+dfsg-4	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/s/samba/samba-common-bin_4.22.3+dfsg-4_amd64.deb	1142ae9da0ce400611cf86489373eb8870321fa484384360aa9e7b86865d4eff
 samba-libs	4.22.3+dfsg-4	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/s/samba/samba-libs_4.22.3+dfsg-4_amd64.deb	f23cc3da61a8c5ed0e799d47ec33187d5e50bac29814d0c453528184abea662d
 smbnetfs	0.6.3-1+b1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/s/smbnetfs/smbnetfs_0.6.3-1+b1_amd64.deb	b24bd6d58dc5f1c89fd1b3fb2195c57df416a8afef130ac68bb7469b21894902
 sshfs	3.7.3-1.1+b2	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/s/sshfs-fuse/sshfs_3.7.3-1.1+b2_amd64.deb	b8e2add4d64b9a96df40cc94f0d2fc257706317c6073cf8ec5aa6fd1178f42f6

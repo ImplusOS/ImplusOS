@@ -6,7 +6,8 @@ PROGRAMS="ntfs-3g ntfsfix ntfslabel mkntfs grub-mount fsapfsmount
 	mke2fs e2fsck tune2fs resize2fs dumpe2fs mkfs.fat fsck.fat
 	mkfs.exfat fsck.exfat btrfs mkfs.btrfs xfs_repair mkfs.xfs xfs_db
 	sshfs ssh sftp scp ssh-keygen smbnetfs dropbear dropbearkey bwrap
-	gocryptfs fusermount3 cryptsetup lklfuse"
+	gocryptfs fusermount3 cryptsetup lklfuse smbd smbpasswd"
+SHARE_HELPERS="samba-dcerpcd rpcd_classic rpcd_winreg"
 
 log(){ echo "[storage] $*" >&2; }
 die(){ echo "[storage] ERROR: $*" >&2; exit 1; }
@@ -55,6 +56,12 @@ for name in $PROGRAMS; do
 done
 mkdir -p "$STAGE_DIR/usr/lib"
 install -m 0755 "$(find_file "$W/usr/lib/openssh/sftp-server")" "$STAGE_DIR/usr/lib/sftp-server"
+mkdir -p "$STAGE_DIR/usr/libexec/samba"
+for name in $SHARE_HELPERS; do
+	from="$(find_file "$W/usr/libexec/samba/$name")" || die "$name is in no package"
+	install -m 0755 "$from" "$STAGE_DIR/usr/libexec/samba/$name"
+	queue="$queue $STAGE_DIR/usr/libexec/samba/$name"
+done
 install -m 0755 "$(dirname "$0")/volume-tool.sh" "$STAGE_DIR/usr/bin/volume-tool"
 install -m 0755 "$(dirname "$0")/remote-tool.sh" "$STAGE_DIR/usr/bin/remote-tool"
 install -m 0755 "$(dirname "$0")/sandbox.sh" "$STAGE_DIR/usr/bin/sandbox"
