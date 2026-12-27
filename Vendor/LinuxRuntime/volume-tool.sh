@@ -41,13 +41,47 @@ luks_layout(){
 		END {
 			if (version == 1) { cipher = name "-" mode; segments = 1 }
 			if (bad || segments != 1 || cipher != "aes-xts-plain64") exit 1
-			printf "%.0f %.0f %d\n", offset, span, unit
+			printf "%.0f %.0f %d 0 0 0 0 0 0 0 0\n", offset, span, unit
 		}'
 }
 
-luks_key(){
-	layout=$(luks_layout) || return $UNSUPPORTED
-	dump=$(printf %s "$secret" | cryptsetup luksDump -q --dump-volume-key -d - "$DEVICE")
+number_at(){
+	$b dd if="$DEVICE" bs=1 skip="$1" count="$2" 2>/dev/null | $b od -An -v -t "u$2" | $b tr -d ' \n'
+}
+
+bitlk_layout(){
+	cryptsetup bitlkDump "$DEVICE" | $b awk '
+		/^Version:/ && $2 != 2 { bad = 1 }
+		/^Sector size:/ { unit = $3 }
+		/^Cipher mode:/ { cipher = index(" xts-plain64 cbc-eboiv   cbc-elephant", " " $3) }
+		/protected with clear key/ { bad = 1 }
+		/FVE metadata area/ { area = 1 }
+		/: Volume header/ { area = 0; inside = 1 }
+		$1 == "Offset:" { if (area) hidden = hidden " " $2; else start = $2 }
+		$1 == "Size:" { if (area) size = $2; else if (inside) length_of_start = $2 }
+		END {
+			if (bad || !unit || !cipher || split(hidden, places, " ") != 3 || !start) exit 1
+			printf "0 0 %d %d 1 %.0f %.0f%s %d\n", unit, (cipher - 1) / 12, start, length_of_start, hidden, size
+		}'
+}
+
+bitlk_is_whole(){
+	at=160
+	[ "$($b dd if="$DEVICE" bs=1 skip=3 count=8 2>/dev/null)" = "-FVE-FS-" ] || at=424
+	[ "$(number_at $at 4)" = 1231541819 ] || return 1
+	place=$(number_at $((at + 16)) 8)
+	[ "$(number_at $((place + 12)) 2) $(number_at $((place + 14)) 2)" = "4 4" ]
+}
+
+volume_key(){
+	kind=luksDump
+	if [ "$TYPE" = bitlocker ]; then
+		kind=bitlkDump
+		bitlk_is_whole && layout=$(bitlk_layout) || return $UNSUPPORTED
+	else
+		layout=$(luks_layout) || return $UNSUPPORTED
+	fi
+	dump=$(printf %s "$secret" | cryptsetup $kind -q --dump-volume-key -d - "$DEVICE" 2>/dev/null)
 	case $? in 0) ;; 2) return $WRONG_KEY ;; *) return $FAILED ;; esac
 	printf '%s ' $layout
 	printf '%s\n' "$dump" | $b awk '
@@ -60,14 +94,14 @@ luks_key(){
 case "$1" in
 unlock)
 	IFS= read -r secret
-	luks_key
+	volume_key
 	exit $? ;;
 encrypt)
 	IFS= read -r secret
 	[ -n "$secret" ] || exit $FAILED
 	printf %s "$secret" | cryptsetup luksFormat -q --type luks2 --cipher aes-xts-plain64 \
 		--key-size 512 -d - "$DEVICE" >&2 || exit $FAILED
-	luks_key
+	volume_key
 	exit $? ;;
 mount)
 	$b mkdir -p "$TARGET" || exit $FAILED
