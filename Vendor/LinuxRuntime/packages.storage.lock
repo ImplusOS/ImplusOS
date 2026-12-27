@@ -6,7 +6,8 @@
 # RAID), fsapfsmount (read-only), sshfs and smbnetfs. The others format and
 # repair volumes, dropbear is the SSH server, and bubblewrap runs the sandbox
 # command. gocryptfs is behind the encrypted folders; it mounts with fusermount3
-# from fuse3.
+# from fuse3. cryptsetup reads and makes the headers of encrypted (LUKS) disks; the
+# kernel does the encryption.
 # Same snapshot as packages.lock. Staged by stage-storage.sh.
 # columns: <package>\t<version>\t<deb-url>\t<sha256>
 btrfs-progs	6.14-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/b/btrfs-progs/btrfs-progs_6.14-1_amd64.deb	ae3ab86d467b8b765ea1ea3e264c11a07a6f8a73e6b3df665c787d45b9b3491f
@@ -49,3 +50,7 @@ samba-libs	4.22.3+dfsg-4	https://snapshot.debian.org/archive/debian/20250901T000
 smbnetfs	0.6.3-1+b1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/s/smbnetfs/smbnetfs_0.6.3-1+b1_amd64.deb	b24bd6d58dc5f1c89fd1b3fb2195c57df416a8afef130ac68bb7469b21894902
 sshfs	3.7.3-1.1+b2	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/s/sshfs-fuse/sshfs_3.7.3-1.1+b2_amd64.deb	b8e2add4d64b9a96df40cc94f0d2fc257706317c6073cf8ec5aa6fd1178f42f6
 xfsprogs	6.13.0-2+b1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/x/xfsprogs/xfsprogs_6.13.0-2+b1_amd64.deb	570e900e2e0fa1e3d56ca654d4739e43e16ee5f2d6050fb5955c141cf2cbacf1
+cryptsetup-bin	2:2.7.5-2	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/c/cryptsetup/cryptsetup-bin_2.7.5-2_amd64.deb	b77b192cf1c35f96da02134300bb227ab92c49eec2444268049fa1ce84fb9bc7
+libcryptsetup12	2:2.7.5-2	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/c/cryptsetup/libcryptsetup12_2.7.5-2_amd64.deb	84f6596296c346c1c8f6bb16b0d4d485215b7a23a23ff21e9c28e35822d45a7b
+libjson-c5	0.18+ds-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/j/json-c/libjson-c5_0.18+ds-1_amd64.deb	4fbd5fb4d54c626f05d68abf38a31533fbf1bf4a87068696abe041ee9c974fe0
+libpopt0	1.19+dfsg-2	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/p/popt/libpopt0_1.19+dfsg-2_amd64.deb	07f649b706852af937654295697dcfc7858f3295718ec18681dce1704663e4f2
