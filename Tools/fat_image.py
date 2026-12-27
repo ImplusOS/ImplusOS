@@ -63,6 +63,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import struct
@@ -104,6 +105,10 @@ SHORT_VALID = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'()-@^_`{}~")
 
 class ToolError(Exception):
     pass
+
+
+NAME_TRIES = 16
+SHORT_NAME_BAD = r"[+,;=\[\]]"
 
 
 def align_up(n, a):
@@ -626,6 +631,7 @@ def update_image(args, root, out, dirs, files):
             if top:
                 run_mtools(["mcopy", "-s", "-m", "-o", "-Q", "-i", target] +
                            top + ["::/"], cwd=delta_dir)
+        restore_names(out, target, dirs, files)
 
         if manifest_changed:
             fd, manifest_tmp = tempfile.mkstemp(
@@ -666,6 +672,34 @@ def run_mtools(argv, cwd=None):
         raise ToolError("%s failed (%d):\n%s"
                         % (argv[0], proc.returncode, proc.stdout.strip()))
     return proc.stdout
+
+
+def restore_names(path, target, dirs, files):
+    """Give back the characters mcopy sometimes turns into "_".
+
+    mtools 4.0.49 now and then stores a long name with the characters that a
+    short name cannot hold (such as "+") replaced, for the same input.
+    """
+    wanted = sorted([d for d in dirs if d] + list(files),
+                    key=lambda rel: (rel.count("/"), rel))
+    for _ in range(NAME_TRIES):
+        f, fat, _part = open_fat_image(path, "rb")
+        try:
+            image_files, image_dirs = read_image_tree(fat)
+        finally:
+            f.close()
+        have = set(image_files) | set(image_dirs)
+        wrong = []
+        for rel in wanted:
+            parent, _slash, name = rel.rpartition("/")
+            stored = parent + "/" + re.sub(SHORT_NAME_BAD, "_", name)
+            stored = stored.lstrip("/")
+            if rel not in have and stored in have and stored not in files:
+                wrong.append((stored, name))
+        if not wrong:
+            return
+        for stored, name in wrong:
+            run_mtools(["mren", "-i", target, "::/" + stored, name])
 
 
 def build(args):
@@ -713,6 +747,7 @@ def build(args):
     if top:
         run_mtools(["mcopy", "-s", "-m", "-Q", "-i", target] + top + ["::/"],
                    cwd=root)
+    restore_names(tmp, target, dirs, files)
     if args.bios_boot:
         write_bios_boot(tmp, args.bios_boot, ALIGN_SECTORS)
     os.replace(tmp, out)

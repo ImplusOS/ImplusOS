@@ -5,7 +5,8 @@
 # grub-mount (read-only: Btrfs, XFS, F2FS, HFS+, and volumes on LVM and Linux
 # RAID), fsapfsmount (read-only), sshfs and smbnetfs. The others format and
 # repair volumes, dropbear is the SSH server, and bubblewrap runs the sandbox
-# command.
+# command. gocryptfs is behind the encrypted folders; it mounts with fusermount3
+# from fuse3.
 # Same snapshot as packages.lock. Staged by stage-storage.sh.
 # columns: <package>\t<version>\t<deb-url>\t<sha256>
 btrfs-progs	6.14-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/b/btrfs-progs/btrfs-progs_6.14-1_amd64.deb	ae3ab86d467b8b765ea1ea3e264c11a07a6f8a73e6b3df665c787d45b9b3491f
@@ -14,6 +15,8 @@ dosfstools	4.2-1.2	https://snapshot.debian.org/archive/debian/20250901T000000Z/p
 dropbear-bin	2025.88-2	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/d/dropbear/dropbear-bin_2025.88-2_amd64.deb	bbb1fbec01bc1d18b0308d5cb4005e4b71b753bf4a5e0e89a5b1f496c245ea36
 e2fsprogs	1.47.2-3+b3	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/e/e2fsprogs/e2fsprogs_1.47.2-3+b3_amd64.deb	3a41cbfadc8ddf13aef887780a31931d38089bc47c63e6f3b38c797e3fa77466
 exfatprogs	1.2.9-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/e/exfatprogs/exfatprogs_1.2.9-1_amd64.deb	1f57f22025a70eaa682ab786ae48ce746574c5dfb70c7ddbca55830d01d3e358
+fuse3	3.17.2-3	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/f/fuse3/fuse3_3.17.2-3_amd64.deb	4866550a235224b538a66fcaf95c8a796b6968d21c6f231086e142350b302eea
+gocryptfs	2.5.1-2+b1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/g/gocryptfs/gocryptfs_2.5.1-2+b1_amd64.deb	fc148da5fe61f1e1fede47c2450ebcc0f750d516bbfe6edd5ec1024d93b4a6d8
 grub-common	2.12-9	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/g/grub2/grub-common_2.12-9_amd64.deb	8ed602eda13469c0f18fb081ca7baf72d13edf97ae9ffaa46b0221f50d7268e8
 libcrypt1	4.4.38-1	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/libx/libxcrypt/libcrypt1_4.4.38-1_amd64.deb	0ebc144d662e3197982d1bf3a7b8b35ca845e54c68811de0328b1f0d7c67585c
 libdevmapper1.02.1	1.02.205-2	https://snapshot.debian.org/archive/debian/20250901T000000Z/pool/main/l/lvm2/libdevmapper1.02.1_1.02.205-2_amd64.deb	e924e0df8823987f271b7d3a375dc2f8adcd76db66f09d0273043c885edb0af0

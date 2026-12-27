@@ -401,7 +401,8 @@ app_build: vendor_libs $(USERLAND_INIT_OBJS) $(BUILD_DIR)/Userland/API/UI.o \
 	$(BUILD_DIR)/Userland/API/Broker.o \
 	$(BUILD_DIR)/Userland/API/Firewall.o \
 	$(BUILD_DIR)/Userland/API/Png.o \
-	$(BUILD_DIR)/Userland/API/TimeZone.o $(BUILD_DIR)/Userland/API/Keymap.o
+	$(BUILD_DIR)/Userland/API/TimeZone.o $(BUILD_DIR)/Userland/API/Keymap.o \
+	$(BUILD_DIR)/Userland/API/Tls.o $(BUILD_DIR)/Userland/API/Http.o
 	@set -e; \
 	for dir in $(APP_DIRS); do \
 			$(MAKE) -C $$dir \
@@ -477,6 +478,14 @@ $(BUILD_DIR)/Userland/%.o: Userland/Source/%.c
 $(BUILD_DIR)/Userland/Syscalls.o: Userland/Source/Syscalls.c
 	@mkdir -p $(dir $@)
 	$(CC) $(USERLAND_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/Userland/API/Tls.o: USERLAND_CFLAGS += \
+	-isystem Vendor/Library/mbedtls-config \
+	-isystem Vendor/Library/mbedtls/include \
+	-isystem Vendor/Library/mbedtls/tf-psa-crypto/include \
+	-isystem Vendor/Library/mbedtls/tf-psa-crypto/drivers/builtin/include \
+	-DMBEDTLS_USER_CONFIG_FILE='"ImplusOS_TLS.h"' \
+	-DTF_PSA_CRYPTO_USER_CONFIG_FILE='"ImplusOS_Crypto.h"'
 
 $(BUILD_DIR)/Userland/API/%.o: Userland/API/Source/%.c
 	@mkdir -p $(dir $@)

@@ -74,7 +74,66 @@ FREETYPE_CFLAGS := $(COMMON_CFLAGS) \
 	-Wno-conversion \
 	-Wno-shadow
 
-all: $(LIB_FREETYPE)
+MBEDTLS_SRC_DIR := $(REPO_ROOT)/Vendor/Library/mbedtls
+MBEDTLS_GENERATED_DIR := $(REPO_ROOT)/Vendor/Library/mbedtls-generated
+MBEDTLS_CONFIG_DIR := $(REPO_ROOT)/Vendor/Library/mbedtls-config
+MBEDTLS_BUILD_DIR := $(TOP_BUILD_DIR)/Vendor/Library/mbedtls
+LIB_MBEDTLS := $(LIB_DIR)/libmbedtls.a
+MBEDTLS_VERSION := $(shell sed -n 's/^\#define MBEDTLS_VERSION_STRING  *"\(.*\)"/\1/p' $(MBEDTLS_SRC_DIR)/include/mbedtls/build_info.h 2>/dev/null)
+MBEDTLS_GENERATED_FOR := $(shell cat $(MBEDTLS_GENERATED_DIR)/VERSION)
+
+MBEDTLS_SRCS := \
+	$(filter-out %/net_sockets.c %/timing.c,$(wildcard $(MBEDTLS_SRC_DIR)/library/*.c)) \
+	$(wildcard $(MBEDTLS_SRC_DIR)/tf-psa-crypto/core/*.c) \
+	$(wildcard $(MBEDTLS_SRC_DIR)/tf-psa-crypto/drivers/builtin/src/*.c) \
+	$(wildcard $(MBEDTLS_SRC_DIR)/tf-psa-crypto/extras/*.c) \
+	$(wildcard $(MBEDTLS_SRC_DIR)/tf-psa-crypto/platform/*.c) \
+	$(wildcard $(MBEDTLS_SRC_DIR)/tf-psa-crypto/utilities/*.c)
+MBEDTLS_OBJS := $(MBEDTLS_SRCS:$(MBEDTLS_SRC_DIR)/%.c=$(MBEDTLS_BUILD_DIR)/%.o) \
+	$(MBEDTLS_BUILD_DIR)/generated/psa_crypto_driver_wrappers_no_static.o
+MBEDTLS_CONFIGS := $(wildcard $(MBEDTLS_CONFIG_DIR)/*.h $(MBEDTLS_GENERATED_DIR)/*)
+
+MBEDTLS_CFLAGS := -ffreestanding -fno-pic -fno-builtin $(ARCH_CFLAGS) -nostdlib -O2 -g0 \
+	-ffunction-sections -fdata-sections -std=gnu11 -Wall \
+	-I$(REPO_ROOT)/libc/I_libc/Source/include \
+	-I$(MBEDTLS_CONFIG_DIR) \
+	-I$(MBEDTLS_SRC_DIR)/include \
+	-I$(MBEDTLS_SRC_DIR)/library \
+	-I$(MBEDTLS_GENERATED_DIR) \
+	-I$(MBEDTLS_SRC_DIR)/tf-psa-crypto/include \
+	-I$(MBEDTLS_SRC_DIR)/tf-psa-crypto/core \
+	-I$(MBEDTLS_SRC_DIR)/tf-psa-crypto/dispatch \
+	-I$(MBEDTLS_SRC_DIR)/tf-psa-crypto/extras \
+	-I$(MBEDTLS_SRC_DIR)/tf-psa-crypto/platform \
+	-I$(MBEDTLS_SRC_DIR)/tf-psa-crypto/utilities \
+	-I$(MBEDTLS_SRC_DIR)/tf-psa-crypto/drivers/builtin/include \
+	-I$(MBEDTLS_SRC_DIR)/tf-psa-crypto/drivers/builtin/src \
+	-DMBEDTLS_USER_CONFIG_FILE='"ImplusOS_TLS.h"' \
+	-DTF_PSA_CRYPTO_USER_CONFIG_FILE='"ImplusOS_Crypto.h"'
+
+all: $(LIB_FREETYPE) $(LIB_MBEDTLS)
+
+$(LIB_MBEDTLS): $(MBEDTLS_OBJS)
+	@mkdir -p $(LIB_DIR)
+	rm -f $@
+	$(AR) rcs $@ $^
+
+$(MBEDTLS_BUILD_DIR)/generated/%.o: $(MBEDTLS_GENERATED_DIR)/%.c $(MBEDTLS_CONFIGS)
+	@mkdir -p $(dir $@)
+	$(CC) $(MBEDTLS_CFLAGS) -c $< -o $@
+
+$(MBEDTLS_BUILD_DIR)/%.o: $(MBEDTLS_SRC_DIR)/%.c $(MBEDTLS_CONFIGS)
+	@mkdir -p $(dir $@)
+	$(CC) $(MBEDTLS_CFLAGS) -c $< -o $@
+
+ifneq ($(MBEDTLS_VERSION),$(MBEDTLS_GENERATED_FOR))
+$(MBEDTLS_OBJS): mbedtls_version_mismatch
+.PHONY: mbedtls_version_mismatch
+mbedtls_version_mismatch:
+	@echo "mbedtls is '$(MBEDTLS_VERSION)', mbedtls-generated is for '$(MBEDTLS_GENERATED_FOR)'."
+	@echo "Run: git submodule update --init --recursive Vendor/Library/mbedtls"
+	@exit 1
+endif
 
 $(LIB_FREETYPE): $(FREETYPE_OBJS)
 	@mkdir -p $(LIB_DIR)
@@ -85,4 +144,4 @@ $(FREETYPE_BUILD_DIR)/%.o: $(FREETYPE_SRC_DIR)/%.c
 	$(CC) $(FREETYPE_CFLAGS) -c $< -o $@
 
 clean:
-	rm -rf $(FREETYPE_BUILD_DIR) $(LIB_FREETYPE)
+	rm -rf $(FREETYPE_BUILD_DIR) $(LIB_FREETYPE) $(MBEDTLS_BUILD_DIR) $(LIB_MBEDTLS)

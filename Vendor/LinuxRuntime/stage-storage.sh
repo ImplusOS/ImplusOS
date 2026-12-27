@@ -5,7 +5,8 @@ set -euo pipefail
 PROGRAMS="ntfs-3g ntfsfix ntfslabel mkntfs grub-mount fsapfsmount
 	mke2fs e2fsck tune2fs resize2fs dumpe2fs mkfs.fat fsck.fat
 	mkfs.exfat fsck.exfat btrfs mkfs.btrfs xfs_repair mkfs.xfs xfs_db
-	sshfs ssh sftp scp ssh-keygen smbnetfs dropbear dropbearkey bwrap"
+	sshfs ssh sftp scp ssh-keygen smbnetfs dropbear dropbearkey bwrap
+	gocryptfs fusermount3"
 
 log(){ echo "[storage] $*" >&2; }
 die(){ echo "[storage] ERROR: $*" >&2; exit 1; }
