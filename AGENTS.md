@@ -63,8 +63,8 @@ compiled it.
 ## Submodules
 
 `Kernel`, `BootLoader`, `BootManager`, `Library`, `libc/I_libc`, `Userland`,
-`Userland/API`, `RecoveryEnvironment`, `Docs`, `Vendor/Library/freetype` and
-`Vendor/Library/mbedtls` are separate git repositories.
+`Userland/API`, `RecoveryEnvironment`, `Docs`, `Vendor/Library/freetype`,
+`Vendor/Library/mbedtls` and `Vendor/Library/uacpi` are separate git repositories.
 
 - `git status` at the root does not show which files changed inside them. Use
   `git -C Kernel status`, or `git submodule foreach --recursive git status -s`.

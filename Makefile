@@ -324,6 +324,7 @@ USERLAND_APP_C_SRCS := \
 	Userland/API/Source/Language.c \
 	Userland/API/Source/Broker.c \
 	Userland/API/Source/Firewall.c \
+	Userland/API/Source/Power.c \
 	Userland/API/Source/Png.c \
 	Userland/API/Source/TimeZone.c \
 	Userland/API/Source/Keymap.c
@@ -400,6 +401,7 @@ app_build: vendor_libs $(USERLAND_INIT_OBJS) $(BUILD_DIR)/Userland/API/UI.o \
 	$(BUILD_DIR)/Userland/API/Language.o \
 	$(BUILD_DIR)/Userland/API/Broker.o \
 	$(BUILD_DIR)/Userland/API/Firewall.o \
+	$(BUILD_DIR)/Userland/API/Power.o \
 	$(BUILD_DIR)/Userland/API/Png.o \
 	$(BUILD_DIR)/Userland/API/TimeZone.o $(BUILD_DIR)/Userland/API/Keymap.o \
 	$(BUILD_DIR)/Userland/API/Tls.o $(BUILD_DIR)/Userland/API/Http.o

@@ -37,3 +37,6 @@
 	path = Vendor/Library/mbedtls
 	url = https://github.com/Mbed-TLS/mbedtls.git
 	branch = mbedtls-4.1
+[submodule "Vendor/Library/uacpi"]
+	path = Vendor/Library/uacpi
+	url = https://github.com/uACPI/uACPI.git
