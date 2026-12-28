@@ -72,15 +72,17 @@ fi
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 JPDIR="$STAGE_DIR/usr/share/fonts/truetype/notojp"
-if [ -f "$REPO_ROOT/BootManager/Source/Resource/Fonts/NotoSansJP-Regular.ttf" ]; then
-	mkdir -p "$JPDIR"
-	install -m 0644 \
-		"$REPO_ROOT/BootManager/Source/Resource/Fonts/NotoSansJP-Regular.ttf" \
-		"$JPDIR/"
-	log "staged NotoSansJP-Regular.ttf -> usr/share/fonts/truetype/notojp"
-else
-	log "WARN: NotoSansJP-Regular.ttf not found in tree; ja text stays tofu"
-fi
+mkdir -p "$JPDIR"
+for font in \
+	"$REPO_ROOT/BootManager/Source/Resource/Fonts/NotoSansJP-Regular.ttf" \
+	"$REPO_ROOT/Userland/Application/com.ImplusOS.windowmanager/Resource/Fonts/NotoSansJP-Variable.ttf"; do
+	if [ -f "$font" ]; then
+		install -m 0644 "$font" "$JPDIR/"
+		log "staged $(basename "$font") -> usr/share/fonts/truetype/notojp"
+	else
+		log "WARN: $(basename "$font") not found in tree"
+	fi
+done
 mkdir -p "$STAGE_DIR/etc/fonts"
 cat > "$STAGE_DIR/etc/fonts/fonts.conf" <<'XML'
 <?xml version="1.0"?>

@@ -21,6 +21,7 @@ there.
 | Network | `Docs/Architecture/Network_Stack.md` |
 | Linux programs, translator, Wine | `Docs/Architecture/Compat_Layers.md` |
 | Desktop, applications, libc | `Docs/Architecture/Userland.md` |
+| How anything on the screen looks | `Docs/Design/DesignLanguage.md` |
 
 If a document and the code disagree, the code is right. Fix the document.
 

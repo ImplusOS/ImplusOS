@@ -326,7 +326,7 @@ USERLAND_APP_C_SRCS := \
 	$(LIBRARY_C_SRCS) \
 	Userland/Source/Syscalls.c \
 	Userland/API/Source/Theme.c \
-	Userland/API/Source/UI.c \
+	Userland/API/Source/FileKind.c \
 	Userland/API/Source/XSession.c \
 	Userland/API/Source/X11Wire.c \
 	Userland/API/Source/LinuxEnv.c \
@@ -412,9 +412,10 @@ kernel:
 	@$(MAKE) -C Kernel ARCH=$(ARCH) BUILD_DIR=$(abspath $(BUILD_DIR)) \
 		EXTRA_KERNEL_CFLAGS="$(EXTRA_KERNEL_CFLAGS)"
 
-app_build: vendor_libs $(USERLAND_INIT_OBJS) $(BUILD_DIR)/Userland/API/UI.o \
+app_build: vendor_libs $(USERLAND_INIT_OBJS) \
+	$(BUILD_DIR)/Userland/API/UI.o $(BUILD_DIR)/Userland/API/TextFace.o \
 	$(BUILD_DIR)/Userland/API/XSession.o $(BUILD_DIR)/Userland/API/X11Wire.o \
-	$(BUILD_DIR)/Userland/API/Theme.o \
+	$(BUILD_DIR)/Userland/API/Theme.o $(BUILD_DIR)/Userland/API/FileKind.o \
 	$(BUILD_DIR)/Userland/API/LinuxEnv.o \
 	$(BUILD_DIR)/Userland/API/Session.o $(BUILD_DIR)/Userland/API/Settings.o \
 	$(BUILD_DIR)/Userland/API/Accounts.o \
