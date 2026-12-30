@@ -103,7 +103,7 @@ compiled it.
 | If you change | Also change |
 |---|---|
 | `BOOT_INFO` | Both `BootInfo.h` files; rebuild the kernel and the boot manager |
-| BIOS sector numbers | `Stage2_Constants.inc`, `BIOS_Handoff.h`, `Tools/fat_image.py` |
+| BIOS sector numbers | `Stage2_Constants.inc`, `BIOS_Handoff.h`, `Tools/fat_image.sh` |
 | `driver_binary_t` | API version in `DriverBinary.h`; rebuild all modules |
 | System-call numbers | `Kernel/Source/Core/Syscall/Syscall.h`, `Userland/Source/Syscalls.c` and `.h` |
 | `.c` files in `Userland/API/Source/` | The top-level `Makefile` and `Userland/Source/AppCommon.mk` |

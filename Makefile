@@ -83,14 +83,14 @@ INSTALL_DISK_IMAGE_SIZE_MB ?= 2560
 IMAGE_STAGE_DIR := $(BUILD_DIR)/IMAGE_ROOT
 
 ifeq ($(ARCH),arm64)
-IMAGE_FREE_MB ?= 8192
+IMAGE_FREE_MB ?= 4096
 else
 IMAGE_FREE_MB ?= 4096
 endif
 IMAGE_CLUSTER_SECTORS ?= 8
 
 define MASTER_FAT_IMAGE
-	python3 -I $(CURDIR)/Tools/fat_image.py build \
+	$(CURDIR)/Tools/fat_image.sh build \
 		$(if $(filter 1,$(IMAGE_REBUILD)),--rebuild,) \
 		--free-mb $(IMAGE_FREE_MB) \
 		--cluster-sectors $(IMAGE_CLUSTER_SECTORS) \
@@ -752,7 +752,7 @@ QEMU_ACCEL ?= -accel tcg,thread=multi -cpu max
 endif
 QEMU_DISPLAY ?= cocoa
 ifeq ($(ARCH),arm64)
-QEMU_SYSTEM_AARCH64 ?= qemu-system-aarch64
+QEMU_SYSTEM_AARCH64 ?= $(if $(wildcard $(HOMEBREW_PREFIX)/opt/qemu-virgl/bin/qemu-system-aarch64),$(HOMEBREW_PREFIX)/opt/qemu-virgl/bin/qemu-system-aarch64,qemu-system-aarch64)
 QEMU_GPU ?= virgl
 endif
 QEMU_GPU ?= none
@@ -805,6 +805,12 @@ endif
 
 QEMU_SYSTEM_AARCH64 ?= qemu-system-aarch64
 QEMU_SYSTEM_X86_64 ?= qemu-system-x86_64
+QEMU_SYSTEM := $(if $(filter arm64,$(ARCH)),$(QEMU_SYSTEM_AARCH64),$(QEMU_SYSTEM_X86_64))
+ifeq ($(HOST_OS),Darwin)
+QEMU_HINT := echo "on macOS this is usually a libvirglrenderer mismatch (dyld: Symbol not found: _virgl_renderer_create_handle_for_scanout); fix it with: brew uninstall virglrenderer && brew install startergo/virglrenderer/virglrenderer" >&2;
+else
+QEMU_HINT := echo "check that QEMU is installed and its libraries match it" >&2;
+endif
 QEMU_INPUT_DEVICES := \
     -device qemu-xhci,id=xhci \
     -device usb-kbd,bus=xhci.0 \
@@ -852,7 +858,13 @@ qemu_disks:
 
 qemu_input_status:
 	@set +x; \
-	[ -f "$(QEMU_BOOT_IMAGE)" ]
+	[ -f "$(QEMU_BOOT_IMAGE)" ]; \
+	if ! $(QEMU_ENV) $(QEMU_SYSTEM) --version >/dev/null 2>&1; then \
+		echo "error: cannot run $(QEMU_SYSTEM)" >&2; \
+		echo "run '$(QEMU_SYSTEM) --version' to see the error" >&2; \
+		$(QEMU_HINT) \
+		exit 1; \
+	fi
 
 QEMU_VARS_LAYOUT = $(QEMU_MACHINE) | $(strip $(QEMU_INPUT_DEVICES)) | $(strip $(QEMU_NET_DEVICES)) | $(strip $(QEMU_AUDIO_DEVICES)) | $(strip $(QEMU_GPU_DEVICES))
 
@@ -868,20 +880,20 @@ qemu_vars:
 	fi
 
 verify_image:
-	@python3 -I $(CURDIR)/Tools/fat_image.py verify $(QEMU_BOOT_IMAGE)
+	@$(CURDIR)/Tools/fat_image.sh verify $(QEMU_BOOT_IMAGE)
 
 verify_usb: verify_image
 
 run_uefi_usb: qemu_input_status qemu_vars
 	@if [ "$(ARCH)" = "arm64" ]; then \
-		$(QEMU_ENV) $(QEMU_SYSTEM_AARCH64) $(QEMU_COMMON) -drive if=pflash,format=raw,file=/opt/homebrew/opt/qemu-virgl/share/qemu/edk2-aarch64-code.fd,readonly=on $(QEMU_USB); \
+		$(QEMU_ENV) $(QEMU_SYSTEM_AARCH64) $(QEMU_COMMON) -drive if=pflash,format=raw,file=$(HOMEBREW_PREFIX)/opt/qemu-virgl/share/qemu/edk2-aarch64-code.fd,readonly=on $(QEMU_USB); \
 	else \
 		$(QEMU_ENV) $(QEMU_SYSTEM_X86_64) $(QEMU_COMMON) -drive if=pflash,format=raw,readonly=on,file=$(QEMU_FIRMWARE) $(QEMU_VARS_DRIVE) $(QEMU_USB); \
 	fi
 
 run_uefi_disk: qemu_input_status qemu_vars
 	@if [ "$(ARCH)" = "arm64" ]; then \
-		$(QEMU_ENV) $(QEMU_SYSTEM_AARCH64) $(QEMU_COMMON) -drive if=pflash,format=raw,file=/opt/homebrew/opt/qemu-virgl/share/qemu/edk2-aarch64-code.fd,readonly=on $(QEMU_DISK); \
+		$(QEMU_ENV) $(QEMU_SYSTEM_AARCH64) $(QEMU_COMMON) -drive if=pflash,format=raw,file=$(HOMEBREW_PREFIX)/opt/qemu-virgl/share/qemu/edk2-aarch64-code.fd,readonly=on $(QEMU_DISK); \
 	else \
 		$(QEMU_ENV) $(QEMU_SYSTEM_X86_64) $(QEMU_COMMON) -drive if=pflash,format=raw,readonly=on,file=$(QEMU_FIRMWARE) $(QEMU_VARS_DRIVE) $(QEMU_DISK); \
 	fi
