@@ -16,6 +16,7 @@ export MTOOLSRC := /dev/null
 HOST_OS := $(shell uname -s 2>/dev/null || echo Unknown)
 
 ifeq ($(HOST_OS),Darwin)
+  CP_TREE := /bin/cp -c -a
   UNAME_M := $(shell uname -m 2>/dev/null)
   ifeq ($(UNAME_M),arm64)
     HOMEBREW_PREFIX ?= /opt/homebrew
@@ -23,8 +24,10 @@ ifeq ($(HOST_OS),Darwin)
     HOMEBREW_PREFIX ?= /usr/local
   endif
 else ifeq ($(HOST_OS),Linux)
+  CP_TREE := cp -a --reflink=auto
   HOMEBREW_PREFIX ?= /home/linuxbrew/.linuxbrew
 else
+  CP_TREE := cp -a
   $(warning Unsupported host OS '$(HOST_OS)'. Defaults may not work.)
   HOMEBREW_PREFIX ?= /home/linuxbrew/.linuxbrew
 endif
@@ -69,10 +72,10 @@ NASM := nasm
 KERNEL_DIR   := Kernel
 RECOVERY_DIR := RecoveryEnvironment/Source
 
-KERNEL_ELF        := $(BUILD_DIR)/Kernel/Kernel_Main.ELF
+KERNEL_ELF        := $(BUILD_DIR)/Kernel/Kernel.elf
 BOOTMANAGER_EFI   := $(BUILD_DIR)/BootManager/BOOTMANAGER.EFI
-USERLAND_INIT_ELF := $(BUILD_DIR)/Userland/Userland.ELF
-RECOVERY_INIT_ELF := $(BUILD_DIR)/RecoveryEnvironment/Userland.ELF
+USERLAND_INIT_ELF := $(BUILD_DIR)/Userland/Userland.elf
+RECOVERY_INIT_ELF := $(BUILD_DIR)/RecoveryEnvironment/Userland.elf
 
 INSTALL_PAYLOAD_DIR  := $(BUILD_DIR)/InstallPayload
 INSTALL_PAYLOAD_ROOT := $(INSTALL_PAYLOAD_DIR)/root
@@ -83,9 +86,9 @@ INSTALL_DISK_IMAGE_SIZE_MB ?= 2560
 IMAGE_STAGE_DIR := $(BUILD_DIR)/IMAGE_ROOT
 
 ifeq ($(ARCH),arm64)
-IMAGE_FREE_MB ?= 4096
+IMAGE_FREE_MB ?= 0
 else
-IMAGE_FREE_MB ?= 4096
+IMAGE_FREE_MB ?= 0
 endif
 IMAGE_CLUSTER_SECTORS ?= 8
 
@@ -105,7 +108,7 @@ LINUX_RUNTIME_DIR   := Vendor/LinuxRuntime
 LINUX_RUNTIME_TRANSLATED ?= 1
 LINUX_RUNTIME_STAGE := $(BUILD_ROOT)/x86_64/LinuxRuntime/stage
 ifeq ($(ARCH),x86_64)
-LINUX_RUNTIME_SHIP := 1
+LINUX_RUNTIME_SHIP := 0
 else
 LINUX_RUNTIME_SHIP := $(LINUX_RUNTIME_TRANSLATED)
 endif
@@ -137,6 +140,10 @@ BOOTMANAGER_DSC := BootManager/Source/BootManager.dsc
 EDK2_OUTPUT_ROOT := $(EDK2_DIR)/Build/$(EDK2_TARGET)_$(EDK2_TOOLCHAIN)/$(EDK2_ARCH)
 BOOTLOADER_MODULE_NAME := ImplusOSBootLoader
 BOOTMANAGER_MODULE_NAME := BootManager
+
+EDK2_SOURCES := $(shell find BootLoader BootManager Library/Source Vendor/Header \
+	-type f ! -name '.*' ! -path '*/Resource/*' 2>/dev/null) \
+	$(wildcard $(addprefix $(EDK2_DIR)/,.git/logs/HEAD Conf/target.txt Conf/tools_def.txt))
 
 define EDK2_BUILD_MODULE
 	cd $(EDK2_DIR) && \
@@ -176,7 +183,7 @@ ON_DEMAND_DRIVER_ELFS := $(if $(wildcard $(ON_DEMAND_MANIFEST)),$(shell sed -e '
 DRIVER_DB_SRC := Kernel/Source/Drivers/Manifest/DriverDB.txt
 
 define STAGE_DRIVER_ELFS
-	for f in $(DRIVER_STAGE_DIR)/*.ELF; do \
+	for f in $(DRIVER_STAGE_DIR)/*.elf; do \
 		[ -e "$$f" ] || continue; \
 		base=$$(basename "$$f"); \
 		case " $(ON_DEMAND_DRIVER_ELFS) " in \
@@ -222,7 +229,7 @@ define STAGE_POSIX_SHELL
 	fi
 endef
 
-XDG_OPEN_ELF := $(BUILD_DIR)/Userland/XdgOpen/XdgOpen.ELF
+XDG_OPEN_ELF := $(BUILD_DIR)/Userland/XdgOpen/XdgOpen.elf
 define STAGE_XDG_OPEN
 	if [ -f $(XDG_OPEN_ELF) ]; then \
 		mkdir -p "$(1)/usr/bin"; \
@@ -403,7 +410,7 @@ vendor_libs:
 
 linux_runtime_stage:
 ifeq ($(LINUX_RUNTIME_SHIP),1)
-	@$(MAKE) -C $(LINUX_RUNTIME_DIR) stage gtkdata xorgdata fastfetchdata xtermdata x11data alsadata desktopdata winedata certdata mozcdata storagedata locale \
+	@$(MAKE) -C $(LINUX_RUNTIME_DIR) runtime \
 		STAGE_DIR="$(abspath $(LINUX_RUNTIME_STAGE))" \
 		CHROME_BIN="$(abspath Userland/Application/Chromium/Resource/chrome)"
 endif
@@ -451,11 +458,13 @@ edk2_bootloader:
 edk2_bootmanager: | edk2_bootloader
 	@$(call EDK2_BUILD_MODULE,$(BOOTMANAGER_DSC))
 
-$(BOOTLOADER_EFI): edk2_bootloader
+$(BOOTLOADER_EFI): $(EDK2_SOURCES)
+	@( $(call EDK2_BUILD_MODULE,$(BOOTLOADER_DSC)) )
 	@mkdir -p $(dir $@)
 	@$(call COPY_EDK2_OUTPUT,$(BOOTLOADER_MODULE_NAME),$@)
 
-$(BOOTMANAGER_EFI): edk2_bootmanager
+$(BOOTMANAGER_EFI): $(EDK2_SOURCES) | $(BOOTLOADER_EFI)
+	@( $(call EDK2_BUILD_MODULE,$(BOOTMANAGER_DSC)) )
 	@mkdir -p $(dir $@)
 	@$(call COPY_EDK2_OUTPUT,$(BOOTMANAGER_MODULE_NAME),$@)
 
@@ -490,12 +499,12 @@ $(BIOS_BUILD_DIR)/string.o: BootManager/Source/BootManager_libc/Source/string.c
 	$(CC) $(BIOS_CFLAGS) -c $< -o $@
 
 $(BIOS_BUILD_DIR)/Stage2.BIN: $(BIOS_MANAGER_SRC)/linker.ld $(BIOS_STAGE2_OBJS)
-	$(LD) -m elf_i386 --no-warn-rwx-segments -T $(BIOS_MANAGER_SRC)/linker.ld $(BIOS_STAGE2_OBJS) -o $(@:.BIN=.ELF)
-	$(OBJCOPY) -O binary $(@:.BIN=.ELF) $@
+	$(LD) -m elf_i386 --no-warn-rwx-segments -T $(BIOS_MANAGER_SRC)/linker.ld $(BIOS_STAGE2_OBJS) -o $(@:.BIN=.elf)
+	$(OBJCOPY) -O binary $(@:.BIN=.elf) $@
 
 $(BIOS_BUILD_DIR)/BootManager_BIOS.BIN: $(BIOS_MANAGER_SRC)/Bootmanager_BIOS.ld $(BIOS_MANAGER_OBJS)
-	$(LD) -m elf_i386 --no-warn-rwx-segments -T $(BIOS_MANAGER_SRC)/Bootmanager_BIOS.ld $(BIOS_MANAGER_OBJS) -o $(@:.BIN=.ELF)
-	$(OBJCOPY) -O binary $(@:.BIN=.ELF) $@
+	$(LD) -m elf_i386 --no-warn-rwx-segments -T $(BIOS_MANAGER_SRC)/Bootmanager_BIOS.ld $(BIOS_MANAGER_OBJS) -o $(@:.BIN=.elf)
+	$(OBJCOPY) -O binary $(@:.BIN=.elf) $@
 
 -include $(BIOS_STAGE2_OBJS:.o=.d) $(BIOS_MANAGER_OBJS:.o=.d)
 endif
@@ -557,9 +566,9 @@ driver_build:
 
 driver_stage: driver_build
 	@mkdir -p $(DRIVER_STAGE_DIR)
-	@find $(DRIVER_STAGE_DIR) -maxdepth 1 -type f -name '*.ELF' -delete
+	@find $(DRIVER_STAGE_DIR) -maxdepth 1 -type f -name '*.elf' -delete
 	@for name in $(DRIVER_MODULE_NAMES); do \
-		elf=$(DRIVER_BUILD_ROOT)/$(ARCH)/$$name/$$name.ELF; \
+		elf=$(DRIVER_BUILD_ROOT)/$(ARCH)/$$name/$$name.elf; \
 		if [ -f "$$elf" ]; then \
 			cp "$$elf" $(DRIVER_STAGE_DIR)/; \
 		fi; \
@@ -576,17 +585,17 @@ install_payload: all linux_runtime_stage
 		$(INSTALL_PAYLOAD_ROOT)/mnt
 	@cp $(BOOTLOADER_EFI)       $(INSTALL_PAYLOAD_ROOT)/EFI/BOOT/$(notdir $(BOOTLOADER_EFI))
 	@cp $(BOOTMANAGER_EFI)      $(INSTALL_PAYLOAD_ROOT)/EFI/BOOT/BOOTMANAGER.EFI
-	@cp $(KERNEL_ELF)           $(INSTALL_PAYLOAD_ROOT)/Kernel/Kernel_Main.ELF
-	@cp $(USERLAND_INIT_ELF)    $(INSTALL_PAYLOAD_ROOT)/Userland/Userland.ELF
+	@cp $(KERNEL_ELF)           $(INSTALL_PAYLOAD_ROOT)/Kernel/Kernel.elf
+	@cp $(USERLAND_INIT_ELF)    $(INSTALL_PAYLOAD_ROOT)/Userland/Userland.elf
 	@for dir in $(APP_DIRS); do \
 		name=$$(basename "$$dir"); \
-		cp -a "$(BUILD_DIR)/Userland/$$name" "$(INSTALL_PAYLOAD_ROOT)/Userland/"; \
+		$(CP_TREE) "$(BUILD_DIR)/Userland/$$name" "$(INSTALL_PAYLOAD_ROOT)/Userland/"; \
 	done
-	@cp -a $(BOOT_RESOURCE_DIR) $(INSTALL_PAYLOAD_ROOT)/BootManager/
+	@$(CP_TREE) $(BOOT_RESOURCE_DIR) $(INSTALL_PAYLOAD_ROOT)/BootManager/
 	@if [ "$(LINUX_RUNTIME_SHIP)" = "1" ]; then \
-		cp -a $(LINUX_RUNTIME_STAGE)/lib64 $(INSTALL_PAYLOAD_ROOT)/; \
-		cp -a $(LINUX_RUNTIME_STAGE)/usr   $(INSTALL_PAYLOAD_ROOT)/; \
-		cp -a $(LINUX_RUNTIME_STAGE)/etc   $(INSTALL_PAYLOAD_ROOT)/; \
+		$(CP_TREE) $(LINUX_RUNTIME_STAGE)/lib64 $(INSTALL_PAYLOAD_ROOT)/; \
+		$(CP_TREE) $(LINUX_RUNTIME_STAGE)/usr   $(INSTALL_PAYLOAD_ROOT)/; \
+		$(CP_TREE) $(LINUX_RUNTIME_STAGE)/etc   $(INSTALL_PAYLOAD_ROOT)/; \
 	fi
 	@$(call STAGE_POSIX_SHELL,$(INSTALL_PAYLOAD_ROOT))
 	@$(call STAGE_XDG_OPEN,$(INSTALL_PAYLOAD_ROOT))
@@ -610,7 +619,7 @@ install_payload: all linux_runtime_stage
 	done; \
 	size_mb=$$((need_kb * 9 / 8 / 1024 + 128)); \
 	[ "$$size_mb" -ge "$(INSTALL_DISK_IMAGE_SIZE_MB)" ] || size_mb=$(INSTALL_DISK_IMAGE_SIZE_MB); \
-	dd if=/dev/zero of=$(INSTALL_DISK_IMAGE) bs=1M count=$$size_mb status=none
+	dd if=/dev/zero of=$(INSTALL_DISK_IMAGE) bs=1048576 seek=$$size_mb count=0 2>/dev/null
 	@mformat -i $(INSTALL_DISK_IMAGE) -F -v "IMPLUSOS" ::
 	@PART_IMG=$(INSTALL_DISK_IMAGE); \
 	mmd -i $$PART_IMG ::/EFI; \
@@ -627,15 +636,15 @@ install_payload: all linux_runtime_stage
 	mcopy -o -i $$PART_IMG $(INSTALL_PAYLOAD_ROOT)/EFI/BOOT/BOOTMANAGER.EFI ::/EFI/BOOT/BOOTMANAGER.EFI; \
 	if [ -d $(INSTALL_PAYLOAD_ROOT)/EFI/Keys ]; then mcopy -s -o -i $$PART_IMG $(INSTALL_PAYLOAD_ROOT)/EFI/Keys ::/EFI/; fi; \
 	mcopy -s -i $$PART_IMG $(BOOT_RESOURCE_DIR) ::/BootManager; \
-	mcopy -o -i $$PART_IMG $(KERNEL_ELF) ::/Kernel/Kernel_Main.ELF; \
+	mcopy -o -i $$PART_IMG $(KERNEL_ELF) ::/Kernel/Kernel.elf; \
 	mcopy -o -i $$PART_IMG $(INSTALL_PAYLOAD_ROOT)/Kernel/Manifest.efi ::/Kernel/Manifest.efi; \
-	mcopy -o -i $$PART_IMG $(USERLAND_INIT_ELF) ::/Userland/Userland.ELF; \
+	mcopy -o -i $$PART_IMG $(USERLAND_INIT_ELF) ::/Userland/Userland.elf; \
 	mcopy -s -i $$PART_IMG $(INSTALL_PAYLOAD_ROOT)/Userland ::/Userland; \
 	if [ "$(ARCH)" = "x86_64" ]; then \
 		mcopy -s -o -i $$PART_IMG $(INSTALL_PAYLOAD_ROOT)/lib64 ::/; \
 		mcopy -s -o -i $$PART_IMG $(INSTALL_PAYLOAD_ROOT)/usr ::/; \
 	fi; \
-	for f in $(DRIVER_STAGE_DIR)/*.ELF; do \
+	for f in $(DRIVER_STAGE_DIR)/*.elf; do \
 		[ -e "$$f" ] || continue; \
 		base=$$(basename "$$f"); \
 		case " $(ON_DEMAND_DRIVER_ELFS) " in \
@@ -660,13 +669,13 @@ image: install_payload recovery_build
 		$(IMAGE_STAGE_DIR)/Kernel/Driver/OnDemand \
 		$(IMAGE_STAGE_DIR)/Userland \
 		$(IMAGE_STAGE_DIR)/BootManager/Resource
-	@cp $(KERNEL_ELF) $(IMAGE_STAGE_DIR)/Kernel/Kernel_Main.ELF
-	@cp $(RECOVERY_INIT_ELF) $(IMAGE_STAGE_DIR)/Userland/Userland.ELF
-	@cp $(USERLAND_INIT_ELF) $(IMAGE_STAGE_DIR)/Recovery/Userland.ELF
-	@cp $(INSTALL_DISK_IMAGE) $(IMAGE_STAGE_DIR)/Recovery/ImplusOS-install.img
+	@cp $(KERNEL_ELF) $(IMAGE_STAGE_DIR)/Kernel/Kernel.elf
+	@cp $(RECOVERY_INIT_ELF) $(IMAGE_STAGE_DIR)/Userland/Userland.elf
+	@cp $(USERLAND_INIT_ELF) $(IMAGE_STAGE_DIR)/Recovery/Userland.elf
+	@$(CP_TREE) $(INSTALL_DISK_IMAGE) $(IMAGE_STAGE_DIR)/Recovery/ImplusOS-install.img
 	@cp $(INSTALL_MANIFEST) $(IMAGE_STAGE_DIR)/Recovery/MANIFEST.txt
 	@cp $(INSTALL_PAYLOAD_ROOT)/Kernel/Manifest.efi $(IMAGE_STAGE_DIR)/Recovery/Manifest.efi
-	@cp -a $(BOOT_RESOURCE_DIR)/* $(IMAGE_STAGE_DIR)/BootManager/Resource/
+	@$(CP_TREE) $(BOOT_RESOURCE_DIR)/* $(IMAGE_STAGE_DIR)/BootManager/Resource/
 	@cp $(BOOTLOADER_EFI) $(IMAGE_STAGE_DIR)/EFI/BOOT/$(notdir $(BOOTLOADER_EFI))
 	@cp $(BOOTMANAGER_EFI) $(IMAGE_STAGE_DIR)/EFI/BOOT/BOOTMANAGER.EFI
 	@$(call STAGE_DRIVER_ELFS,$(IMAGE_STAGE_DIR))
@@ -685,23 +694,23 @@ image_livecd: all linux_runtime_stage
 		$(IMAGE_STAGE_DIR)/Userland \
 		$(IMAGE_STAGE_DIR)/BootManager/Resource \
 		$(IMAGE_STAGE_DIR)/mnt
-	@cp $(KERNEL_ELF) $(IMAGE_STAGE_DIR)/Kernel/Kernel_Main.ELF
-	@cp $(USERLAND_INIT_ELF) $(IMAGE_STAGE_DIR)/Userland/Userland.ELF
+	@cp $(KERNEL_ELF) $(IMAGE_STAGE_DIR)/Kernel/Kernel.elf
+	@cp $(USERLAND_INIT_ELF) $(IMAGE_STAGE_DIR)/Userland/Userland.elf
 	@for dir in $(APP_DIRS); do \
 		name=$$(basename "$$dir"); \
-		cp -a "$(BUILD_DIR)/Userland/$$name" "$(IMAGE_STAGE_DIR)/Userland/"; \
+		$(CP_TREE) "$(BUILD_DIR)/Userland/$$name" "$(IMAGE_STAGE_DIR)/Userland/"; \
 	done
 	@if [ "$(LINUX_RUNTIME_SHIP)" = "1" ]; then \
-		cp -a $(LINUX_RUNTIME_STAGE)/lib64 $(IMAGE_STAGE_DIR)/; \
-		cp -a $(LINUX_RUNTIME_STAGE)/usr   $(IMAGE_STAGE_DIR)/; \
-		cp -a $(LINUX_RUNTIME_STAGE)/etc   $(IMAGE_STAGE_DIR)/; \
+		$(CP_TREE) $(LINUX_RUNTIME_STAGE)/lib64 $(IMAGE_STAGE_DIR)/; \
+		$(CP_TREE) $(LINUX_RUNTIME_STAGE)/usr   $(IMAGE_STAGE_DIR)/; \
+		$(CP_TREE) $(LINUX_RUNTIME_STAGE)/etc   $(IMAGE_STAGE_DIR)/; \
 	fi
 	@$(call STAGE_POSIX_SHELL,$(IMAGE_STAGE_DIR))
 	@$(call STAGE_XDG_OPEN,$(IMAGE_STAGE_DIR))
 	@$(call STAGE_LINUX_ENV,$(IMAGE_STAGE_DIR))
 	@$(call STAGE_ROOTFS,$(IMAGE_STAGE_DIR))
 	@$(call STAGE_AUTOSTART,$(IMAGE_STAGE_DIR))
-	@cp -a $(BOOT_RESOURCE_DIR)/* $(IMAGE_STAGE_DIR)/BootManager/Resource/
+	@$(CP_TREE) $(BOOT_RESOURCE_DIR)/* $(IMAGE_STAGE_DIR)/BootManager/Resource/
 	@cp $(BOOTLOADER_EFI) $(IMAGE_STAGE_DIR)/EFI/BOOT/$(notdir $(BOOTLOADER_EFI))
 	@cp $(BOOTMANAGER_EFI) $(IMAGE_STAGE_DIR)/EFI/BOOT/BOOTMANAGER.EFI
 	@$(call STAGE_DRIVER_ELFS,$(IMAGE_STAGE_DIR))

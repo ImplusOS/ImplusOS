@@ -60,7 +60,7 @@ def listed_files(root):
         for path in sorted((root / folder).rglob("*")):
             if path.is_file() and path.relative_to(root).as_posix() != MANIFEST:
                 yield path
-    init = root / "Userland/Userland.ELF"
+    init = root / "Userland/Userland.elf"
     if init.is_file():
         yield init
 

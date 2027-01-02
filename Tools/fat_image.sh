@@ -39,12 +39,15 @@
 #    from user data:
 #
 #        # implusos-image-manifest 1
+#        S<TAB>--free-mb<TAB>--size-mb (the size settings it was made with)
 #        D<TAB>directory
 #        F<TAB>sha256<TAB>size<TAB>path
 #
 #    An image without that manifest (for example one made by the former
 #    Python tool, which wrote JSON instead) has its build-managed top level
 #    recopied once; user data is still left alone.
+#    When --free-mb or --size-mb is not what the image was made with, it is
+#    first given the size that a new image would get. See resize_image.
 # 2. for a fresh image the partition is sized from the tree: every file
 #    rounded up to whole clusters, every directory's entries (long-name
 #    slots included), the FAT itself, plus --free-mb of free space; the disk
@@ -72,7 +75,7 @@
 # reported there), the FAT32 boot sector with minfo (FAT type from the
 # cluster count -- a "FAT32" volume with fewer than 65525 clusters is read
 # as FAT16 by UEFI drivers -- hidden sectors == partition start), and the
-# filesystem itself with fsck.fat on the extracted partition. With --root
+# filesystem itself with fsck.fat, on a clone of the image. With --root
 # it also checks that every file of the staging tree is in the image under
 # the same name. It exits 1 on any error.
 #
@@ -113,8 +116,14 @@ BIOS_BOOTMANAGER_MAGIC_HEX=494d424d
 MANIFEST_NAME=.implusos-manifest
 MANIFEST_HEADER='# implusos-image-manifest 1'
 
+TAB=$(printf '\t')
+JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/fat_image.XXXXXX")
-trap 'rm -rf "$WORK"' EXIT
+FSCK_VIEW=''
+NEW_IMAGE=''
+SCANNED_ROOT=''
+trap 'rm -rf "$WORK"; for f in "$FSCK_VIEW" "$NEW_IMAGE"; do [ -z "$f" ] || rm -f "$f"; done' EXIT
 
 die() {
     echo "fat_image: $*" >&2
@@ -124,7 +133,7 @@ die() {
 need_tools() {
     local t missing=''
     for t in sgdisk mkfs.fat fsck.fat mcopy mdel mmd mrd mren mdir minfo \
-             awk sort comm cut dd od find readlink stat; do
+             awk sed sort comm cut cp dd od find stat xargs; do
         command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
     done
     if ! command -v sha256sum >/dev/null 2>&1 && \
@@ -145,11 +154,14 @@ file_size() {
     stat -Lc%s "$1" 2>/dev/null || stat -Lf%z "$1"
 }
 
-sha256_of() {
+# sha256_list OUT FILE... -- append "digest  name" lines to OUT
+sha256_list() {
+    local out=$1
+    shift
     if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$1" | awk '{print $1}'
+        sha256sum -- "$@" >> "$out"
     else
-        shasum -a 256 "$1" | awk '{print $1}'
+        shasum -a 256 -- "$@" >> "$out"
     fi
 }
 
@@ -170,97 +182,93 @@ partition_sectors() {
     align_up "$total" "$ALIGN_SECTORS"
 }
 
-is_excluded() {
-    local top=$1 e
-    [ -s "$WORK/excludes.txt" ] || return 1
-    while IFS= read -r e; do
-        [ "$e" = "$top" ] && return 0
-    done < "$WORK/excludes.txt"
-    return 1
+# clone_file SRC DST -- copy-on-write where the filesystem can (APFS, Btrfs,
+# XFS), otherwise a copy that keeps the holes of a sparse file.
+clone_file() {
+    cp --reflink=auto --sparse=auto "$1" "$2" 2>/dev/null || \
+        cp -c "$1" "$2" 2>/dev/null || cp "$1" "$2"
 }
 
 # scan_tree ROOT -- check the staging tree against FAT32 limits.
-# Writes $WORK/dirs.txt, $WORK/files.txt (sorted relative paths) and
-# $WORK/sizes.tsv (size<TAB>path, same order as files.txt).
+# Writes $WORK/dirs.txt, $WORK/files.txt (sorted relative paths), all.txt (both)
+# and $WORK/sizes.tsv (size<TAB>path, same order as files.txt).
+#
+# The trees have thousands of files: start no process per file here or below.
 scan_tree() {
-    local root=$1 rel top base parent lower sz
-    if ! (cd "$root" && find -L . -mindepth 1 -print) \
-            > "$WORK/find.txt" 2> "$WORK/find.err"; then
+    local root=$1 kind
+    [ "$SCANNED_ROOT" != "$root" ] || return 0
+    if ! (cd "$root" && find -L . -mindepth 1 ! -type f ! -type d -print) \
+            > "$WORK/other.txt" 2> "$WORK/find.err"; then
         die "cannot walk the staging tree $root: $(cat "$WORK/find.err")"
     fi
     if [ -s "$WORK/find.err" ]; then
         die "the staging tree cannot be put on FAT32: $(cat "$WORK/find.err")"
     fi
-    if ! (cd "$root" && find -L . -mindepth 1 ! -type f ! -type d -print) \
-            > "$WORK/other.txt" 2>/dev/null; then
-        die "cannot walk the staging tree $root"
-    fi
     if [ -s "$WORK/other.txt" ]; then
         die "the staging tree cannot be put on FAT32 (not a regular file or directory, or a dangling/symbolic-link loop): $(head -n 3 "$WORK/other.txt" | tr '\n' ' ')"
     fi
-
-    : > "$WORK/dirs.txt"
-    : > "$WORK/files.txt"
-    while IFS= read -r rel; do
-        rel=${rel#./}
-        top=${rel%%/*}
-        is_excluded "$top" && continue
-        if [ -d "$root/$rel" ]; then
-            printf '%s\n' "$rel" >> "$WORK/dirs.txt"
-        else
-            printf '%s\n' "$rel" >> "$WORK/files.txt"
-        fi
-    done < "$WORK/find.txt"
-    LC_ALL=C sort -o "$WORK/dirs.txt" "$WORK/dirs.txt"
-    LC_ALL=C sort -o "$WORK/files.txt" "$WORK/files.txt"
-
+    for kind in d f; do
+        (cd "$root" && find -L . -mindepth 1 -type "$kind" -print) \
+            > "$WORK/find.$kind" || die "cannot walk the staging tree $root"
+        awk '
+            FILENAME == ARGV[1] { skip[$0] = 1; next }
+            {
+                rel = substr($0, 3)
+                top = rel
+                sub(/\/.*/, "", top)
+                if (!(top in skip)) print rel
+            }' "$WORK/excludes.txt" "$WORK/find.$kind" \
+            | LC_ALL=C sort > "$WORK/found.$kind"
+    done
+    mv "$WORK/found.d" "$WORK/dirs.txt"
+    mv "$WORK/found.f" "$WORK/files.txt"
     cat "$WORK/dirs.txt" "$WORK/files.txt" > "$WORK/all.txt"
-    : > "$WORK/checkkeys.txt"
-    while IFS= read -r rel; do
-        base=${rel##*/}
-        case $base in
-            *.|*" ") die "$rel: FAT drops a trailing dot or space from a name" ;;
-        esac
-        [ "${#base}" -le 255 ] || die "$rel: name is longer than 255 characters"
-        printf '%s' "$base" | grep -q '[^ -~]' && \
-            die "$rel: non-ASCII or control character in name (FAT long names here are read as ASCII)"
-        printf '%s' "$base" | grep -q '["*/:<>?\\|]' && \
-            die "$rel: name has a character FAT cannot hold"
-        parent=${rel%/*}
-        [ "$parent" = "$rel" ] && parent=''
-        parent=$(printf '%s' "$parent" | tr '[:upper:]' '[:lower:]')
-        lower=$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')
-        printf '%s/%s\n' "$parent" "$lower" >> "$WORK/checkkeys.txt"
-        top=${rel%%/*}
-        if [ "$top" = "$rel" ]; then
-            lower=$(printf '%s' "$top" | tr '[:upper:]' '[:lower:]')
-            [ "$lower" != "$(printf '%s' "$MANIFEST_NAME" | tr '[:upper:]' '[:lower:]')" ] || \
-                die "the staging tree contains the reserved name $MANIFEST_NAME"
-        fi
-    done < "$WORK/all.txt"
-    LC_ALL=C sort "$WORK/checkkeys.txt" | uniq -d > "$WORK/dup.txt"
-    if [ -s "$WORK/dup.txt" ]; then
-        die "names that differ only in case break on FAT (case-insensitive): $(head -n 3 "$WORK/dup.txt" | tr '\n' ' ')"
-    fi
+
+    awk -v manifest="$MANIFEST_NAME" '
+        function bad(text) { print text; exit }
+        {
+            n = split($0, parts, "/")
+            base = parts[n]
+            if (base ~ /[. ]$/)
+                bad($0 ": FAT drops a trailing dot or space from a name")
+            if (length(base) > 255)
+                bad($0 ": name is longer than 255 characters")
+            if (base ~ /[^ -~]/)
+                bad($0 ": non-ASCII or control character in name (FAT long names here are read as ASCII)")
+            if (base ~ /["*:<>?\\|]/)
+                bad($0 ": name has a character FAT cannot hold")
+            key = tolower($0)
+            if (key == tolower(manifest))
+                bad("the staging tree contains the reserved name " manifest)
+            if (key in seen)
+                bad("names that differ only in case break on FAT (case-insensitive): " seen[key] " " $0)
+            seen[key] = $0
+        }' "$WORK/all.txt" > "$WORK/bad.txt"
+    [ ! -s "$WORK/bad.txt" ] || die "$(cat "$WORK/bad.txt")"
 
     : > "$WORK/sizes.tsv"
-    DATA_BYTES=0
-    while IFS= read -r rel; do
-        sz=$(file_size "$root/$rel")
-        [ "$sz" -le "$FAT32_MAX_FILE" ] || \
-            die "$rel: $sz bytes is more than a FAT32 file can hold (4 GiB - 1)"
-        printf '%s\t%s\n' "$sz" "$rel" >> "$WORK/sizes.tsv"
-        DATA_BYTES=$((DATA_BYTES + sz))
-    done < "$WORK/files.txt"
+    if [ -s "$WORK/files.txt" ]; then
+        local -a size_cmd=(stat -L -f "%z$TAB%N")
+        stat -Lc%s / >/dev/null 2>&1 && size_cmd=(stat -L -c "%s$TAB%n")
+        (cd "$root" && tr '\n' '\0' < "$WORK/files.txt" \
+            | xargs -0 -n 500 "${size_cmd[@]}") > "$WORK/sizes.tsv" || \
+            die "cannot read the file sizes in $root"
+    fi
+    awk -F'\t' -v max="$FAT32_MAX_FILE" '
+        $1 + 0 > max + 0 {
+            print $2 ": " $1 " bytes is more than a FAT32 file can hold (4 GiB - 1)"
+            exit
+        }' "$WORK/sizes.tsv" > "$WORK/bad.txt"
+    [ ! -s "$WORK/bad.txt" ] || die "$(cat "$WORK/bad.txt")"
+    SCANNED_ROOT=$root
 }
 
 # needed_clusters CLUSTER_BYTES -- sets USED_CLUSTERS for the scanned tree.
 needed_clusters() {
-    local cb=$1 sz rel
-    DATA_CLUSTERS=0
-    while IFS="$(printf '\t')" read -r sz rel; do
-        DATA_CLUSTERS=$((DATA_CLUSTERS + (sz + cb - 1) / cb))
-    done < "$WORK/sizes.tsv"
+    local cb=$1
+    DATA_CLUSTERS=$(awk -F'\t' -v cb="$cb" '
+        { n += int(($1 + cb - 1) / cb) }
+        END { printf "%.0f\n", n }' "$WORK/sizes.tsv")
     META_CLUSTERS=$(awk -v cb="$cb" '
         function shortonly(b,    nd, dp, base, ext, both) {
             nd = split(b, dp, ".")
@@ -304,29 +312,43 @@ needed_clusters() {
     USED_CLUSTERS=$((DATA_CLUSTERS + META_CLUSTERS))
 }
 
+# make_digests ROOT -- writes digests.tsv (sha256<TAB>size<TAB>path), in the
+# order of files.txt. Every batch has its own output file, because lines of
+# parallel writers to one file could mix.
 make_digests() {
-    local root=$1 sz rel
-    : > "$WORK/digests.tsv"
-    while IFS="$(printf '\t')" read -r sz rel; do
-        printf '%s\t%s\t%s\n' "$(sha256_of "$root/$rel")" "$sz" "$rel" \
-            >> "$WORK/digests.tsv"
-    done < "$WORK/sizes.tsv"
+    local root=$1
+    mkdir "$WORK/sums"
+    if [ -s "$WORK/files.txt" ]; then
+        export -f sha256_list
+        (cd "$root" && tr '\n' '\0' < "$WORK/files.txt" \
+            | xargs -0 -n 64 -P "$JOBS" \
+                bash -c 'sha256_list "$0/$$" "$@"' "$WORK/sums") || \
+            die "cannot read all files of $root"
+        cat "$WORK/sums/"* > "$WORK/sums.txt"
+    else
+        : > "$WORK/sums.txt"
+    fi
+    awk '
+        FILENAME == ARGV[1] { sha[substr($0, 67)] = substr($0, 1, 64); next }
+        {
+            rel = substr($0, index($0, "\t") + 1)
+            if (!(rel in sha)) exit 1
+            print sha[rel] "\t" $0
+        }' "$WORK/sums.txt" "$WORK/sizes.tsv" > "$WORK/digests.tsv" || \
+        die "a file of $root has no SHA-256"
 }
 
 build_manifest() {
-    local out=$1 d sha sz rel
     {
         printf '%s\n' "$MANIFEST_HEADER"
-        while IFS= read -r d; do
-            printf 'D\t%s\n' "$d"
-        done < "$WORK/dirs.txt"
-        while IFS="$(printf '\t')" read -r sha sz rel; do
-            printf 'F\t%s\t%s\t%s\n' "$sha" "$sz" "$rel"
-        done < "$WORK/digests.tsv"
-    } > "$out"
+        [ -z "$SIZE_SETTING" ] || printf 'S\t%s\n' "$SIZE_SETTING"
+        awk '{ print "D\t" $0 }' "$WORK/dirs.txt"
+        awk '{ print "F\t" $0 }' "$WORK/digests.tsv"
+    } > "$1"
 }
 
 # parse_manifest RAW -- on success writes manifest_digests.tsv / manifest_dirs.txt
+# and sets IMAGE_SETTING (empty for an image that does not say)
 parse_manifest() {
     local raw=$1
     [ -f "$raw" ] || return 1
@@ -335,6 +357,7 @@ parse_manifest() {
         > "$WORK/manifest_digests.tsv"
     awk -F'\t' '$1 == "D" {print $2}' "$raw" | LC_ALL=C sort \
         > "$WORK/manifest_dirs.txt"
+    IMAGE_SETTING=$(awk -F'\t' '$1 == "S" {print $2 "\t" $3; exit}' "$raw")
     return 0
 }
 
@@ -360,7 +383,7 @@ partition_info() {
     info=$(sgdisk -p "$image" 2>/dev/null | awk '
         $1 ~ /^[0-9]+$/ {
             for (i = 1; i <= NF; i++)
-                if ($i == "EF00") { print $2, $3; exit }
+                if ($i == "EF00" && !found++) print $2, $3
         }')
     [ -n "$info" ] || \
         die "$image: no EFI System Partition in a GPT found (rebuild it with --rebuild)"
@@ -375,11 +398,11 @@ fat_info() {
     local target=$1 out
     out=$(minfo -i "$target" :: </dev/null 2>/dev/null) || \
         die "cannot read the FAT boot sector at $target (minfo failed)"
-    FAT_BIG=$(printf '%s\n' "$out" | awk '/^big size:/{print $3; exit}')
-    FAT_FATLEN=$(printf '%s\n' "$out" | awk -F= '/^Big fatlen=/{print $2; exit}')
-    FAT_RSV=$(printf '%s\n' "$out" | awk '/^reserved \(boot\) sectors:/{print $4; exit}')
-    FAT_SPC=$(printf '%s\n' "$out" | awk '/^cluster size:/{print $3; exit}')
-    FAT_HIDDEN=$(printf '%s\n' "$out" | awk '/^hidden sectors:/{print $3; exit}')
+    FAT_BIG=$(awk '/^big size:/{print $3; exit}' <<< "$out")
+    FAT_FATLEN=$(awk -F= '/^Big fatlen=/{print $2; exit}' <<< "$out")
+    FAT_RSV=$(awk '/^reserved \(boot\) sectors:/{print $4; exit}' <<< "$out")
+    FAT_SPC=$(awk '/^cluster size:/{print $3; exit}' <<< "$out")
+    FAT_HIDDEN=$(awk '/^hidden sectors:/{print $3; exit}' <<< "$out")
     case $out in
         *'disk type="FAT32   "'*) FAT_TYPE=FAT32 ;;
         *) FAT_TYPE=other ;;
@@ -393,57 +416,45 @@ fat_info() {
 
 # list_image TARGET -- writes sorted image_files.txt / image_dirs.txt
 list_image() {
-    local target=$1 line rel
+    local target=$1
     mdir -s -b -i "$target" ::/ </dev/null > "$WORK/mdir.txt" 2>/dev/null || \
         die "cannot list the ESP at $target (mdir failed)"
-    : > "$WORK/image_files.txt"
-    : > "$WORK/image_dirs.txt"
-    while IFS= read -r line; do
-        case $line in
-            '::/') continue ;;
-            '::/'*) rel=${line#'::/'} ;;
-            *) continue ;;
-        esac
-        case $rel in
-            */) printf '%s\n' "${rel%/}" >> "$WORK/image_dirs.txt" ;;
-            *)  printf '%s\n' "$rel" >> "$WORK/image_files.txt" ;;
-        esac
-    done < "$WORK/mdir.txt"
-    LC_ALL=C sort -o "$WORK/image_files.txt" "$WORK/image_files.txt"
-    LC_ALL=C sort -o "$WORK/image_dirs.txt" "$WORK/image_dirs.txt"
+    sed -n 's|^::/\(..*\)/$|\1|p' "$WORK/mdir.txt" \
+        | LC_ALL=C sort > "$WORK/image_dirs.txt"
+    sed -n -e '/\/$/d' -e 's|^::/||p' "$WORK/mdir.txt" \
+        | LC_ALL=C sort > "$WORK/image_files.txt"
 }
 
 # restore_names IMAGE TARGET -- undo mtools' replacement of +,;=[] with _
 restore_names() {
-    local image=$1 target=$2 attempt rel parent base mangled stored have
+    local image=$1 target=$2 attempt stored base
     for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
         list_image "$target"
         cat "$WORK/image_files.txt" "$WORK/image_dirs.txt" > "$WORK/image_all.txt"
-        : > "$WORK/wrong.txt"
-        while IFS= read -r rel; do
-            grep -Fxq -e "$rel" "$WORK/image_all.txt" && continue
-            parent=${rel%/*}
-            [ "$parent" = "$rel" ] && parent=''
-            base=${rel##*/}
-            mangled=$(printf '%s' "$base" | tr '+;,=[]' '______')
-            if [ -n "$parent" ]; then
-                stored="$parent/$mangled"
-            else
-                stored="$mangled"
-            fi
-            [ "$stored" = "$rel" ] && continue
-            grep -Fxq -e "$stored" "$WORK/image_all.txt" || continue
-            grep -Fxq -e "$stored" "$WORK/all.txt" && continue
-            printf '%s\t%s\n' "$stored" "$base" >> "$WORK/wrong.txt"
-        done <<EOF
-$(cat "$WORK/dirs.txt" "$WORK/files.txt")
-EOF
+        awk '
+            FILENAME == ARGV[1] { have[$0] = 1; next }
+            { want[$0] = 1; order[++n] = $0 }
+            END {
+                for (i = 1; i <= n; i++) {
+                    rel = order[i]
+                    if (rel in have) continue
+                    base = rel
+                    sub(/.*\//, "", base)
+                    stored = base
+                    gsub(/[+;,=]/, "_", stored)
+                    gsub(/\[/, "_", stored)
+                    gsub(/\]/, "_", stored)
+                    stored = substr(rel, 1, length(rel) - length(base)) stored
+                    if (stored == rel || !(stored in have) || (stored in want))
+                        continue
+                    print stored "\t" base
+                }
+            }' "$WORK/image_all.txt" "$WORK/all.txt" > "$WORK/wrong.txt"
         [ -s "$WORK/wrong.txt" ] || return 0
-        while IFS="$(printf '\t')" read -r stored base; do
+        while IFS=$TAB read -r stored base; do
             mren -i "$target" "::/$stored" "$base" </dev/null >/dev/null 2>&1 || \
                 die "$image: cannot rename ::/$stored back to $base"
         done < "$WORK/wrong.txt"
-        have=$attempt
     done
     die "$image: mtools stored some names with characters replaced by _ and they could not all be renamed back"
 }
@@ -497,22 +508,69 @@ write_bios_boot() {
     dd if="$s1" of="$image" bs=1 count=$BIOS_STAGE1_BYTES seek=0 conv=notrunc 2>/dev/null
 }
 
-resolve_link() {
-    local p=$1 t i
-    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-        [ -L "$p" ] || break
-        t=$(readlink "$p")
-        case $t in
-            /*) p=$t ;;
-            *)  p=$(dirname "$p")/$t ;;
-        esac
+uint_at() {
+    od -An -tu"$3" -j"$2" -N"$3" "$1" | tr -d ' \n'
+}
+
+# put_uint FILE OFFSET BYTES VALUE -- write a little-endian number
+put_uint() {
+    local value=$4 i out=''
+    for ((i = 0; i < $3; i++)); do
+        out="$out\\$(printf '%03o' $((value & 255)))"
+        value=$((value >> 8))
     done
-    printf '%s' "$p"
+    printf "$out" | dd of="$1" bs=1 seek="$2" conv=notrunc 2>/dev/null
+}
+
+# add_to_field FILE OFFSET BYTES N -- add N to a little-endian number
+add_to_field() {
+    local value
+    value=$(($(uint_at "$1" "$2" "$3") + $4))
+    [ "$value" -lt $((1 << (8 * $3))) ] || \
+        die "the FAT boot sector cannot be moved to the start of the disk"
+    put_uint "$1" "$2" "$3" "$value"
+}
+
+# fsck_partition IMAGE -- sets FSCK_OUT, and FSCK_FILES, FSCK_USED and
+# FSCK_TOTAL (clusters) from it; fails when fsck.fat does.
+#
+# fsck.fat cannot start at an offset, and taking the partition out of the image
+# means copying all of it. So it gets a clone of the whole image that is itself
+# a FAT32 volume: the boot sector is put on sector 0, with the sectors before
+# the partition counted as reserved ones. FATs and clusters stay where they are.
+fsck_partition() {
+    local image=$1 backup part sector counts status=0
+    FSCK_VIEW="$image.fsck.$$"
+    clone_file "$image" "$FSCK_VIEW"
+    dd if="$image" of="$WORK/boot.bin" bs=$SECTOR skip="$P_START" count=1 2>/dev/null
+    backup=$(uint_at "$WORK/boot.bin" 50 2)
+    if [ "$backup" -lt 1 ] || [ "$backup" -ge "$(uint_at "$WORK/boot.bin" 14 2)" ]; then
+        die "$image: the ESP has no backup boot sector"
+    fi
+    for sector in 0 "$backup"; do
+        part="$WORK/boot.$sector"
+        dd if="$image" of="$part" bs=$SECTOR skip=$((P_START + sector)) \
+            count=1 2>/dev/null
+        add_to_field "$part" 14 2 "$P_START"
+        add_to_field "$part" 32 4 "$P_START"
+        add_to_field "$part" 48 2 "$P_START"
+        add_to_field "$part" 50 2 "$P_START"
+    done
+    dd if="$WORK/boot.0" of="$FSCK_VIEW" bs=$SECTOR conv=notrunc 2>/dev/null
+    dd if="$WORK/boot.$backup" of="$FSCK_VIEW" bs=$SECTOR \
+        seek=$((P_START + backup)) conv=notrunc 2>/dev/null
+    FSCK_OUT=$(fsck.fat -n "$FSCK_VIEW" 2>&1) || status=1
+    rm -f "$FSCK_VIEW"
+    FSCK_VIEW=''
+    counts=$(printf '%s\n' "$FSCK_OUT" \
+        | sed -n 's|^.*: \([0-9]*\) files, \([0-9]*\)/\([0-9]*\) clusters$|\1 \2 \3|p')
+    read -r FSCK_FILES FSCK_USED FSCK_TOTAL <<< "${counts:-0 0 0}"
+    return $status
 }
 
 # verify_image IMAGE ROOT|"" -- ROOT empty means: layout only.
 verify_image() {
-    local image=$1 root=$2 target esp_size fsck_out used total rel lower \
+    local image=$1 root=$2 target rel stored \
           nfiles ndirs free_mib info
     partition_info "$image"
     target="$image@@$P_OFFSET"
@@ -544,108 +602,240 @@ verify_image() {
         info=''
     fi
 
-    esp_size=$P_SECTORS
-    dd if="$image" of="$WORK/esp.img" bs=$SECTOR skip="$P_START" \
-        count="$esp_size" conv=sparse 2>/dev/null || \
-        dd if="$image" of="$WORK/esp.img" bs=$SECTOR skip="$P_START" \
-        count="$esp_size" 2>/dev/null
-    fsck_out=$(fsck.fat -n "$WORK/esp.img" 2>&1) || \
-        die "$image: fsck.fat failed: $fsck_out"
+    fsck_partition "$image" || die "$image: fsck.fat failed: $FSCK_OUT"
 
     list_image "$target"
     nfiles=$(count_lines "$WORK/image_files.txt")
     ndirs=$(count_lines "$WORK/image_dirs.txt")
-    used=$(awk '{for(i=1;i<=NF;i++) if($i ~ /^[0-9]+\/[0-9]+$/){split($i,a,"/"); print a[1]; exit}}' <<< "$fsck_out")
-    total=$(awk '{for(i=1;i<=NF;i++) if($i ~ /^[0-9]+\/[0-9]+$/){split($i,a,"/"); print a[2]; exit}}' <<< "$fsck_out")
     free_mib=0
-    case $used in ''|*[!0-9]*) used=0 ;; esac
-    case $total in ''|*[!0-9]*) total=0 ;; esac
-    if [ "$total" -gt 0 ]; then
-        free_mib=$(( (total - used) * FAT_SPC * SECTOR / 1048576 ))
+    if [ "$FSCK_TOTAL" -gt 0 ]; then
+        free_mib=$(( (FSCK_TOTAL - FSCK_USED) * FAT_SPC * SECTOR / 1048576 ))
     fi
     printf '%s: ESP: FAT32, %s MiB at sector %s, %s files in %s directories, %s MiB free\n' \
         "$image" "$((P_SECTORS * SECTOR / 1048576))" "$P_START" \
         "$nfiles" "$((ndirs + 1))" "$free_mib"
     [ -z "$info" ] || printf '%s\n' "$info"
 
-    tr '[:upper:]' '[:lower:]' < "$WORK/image_files.txt" \
-        > "$WORK/image_files_lower.txt"
-    if ! grep -Fxq -e 'efi/boot/bootx64.efi' "$WORK/image_files_lower.txt" && \
-       ! grep -Fxq -e 'efi/boot/bootaa64.efi' "$WORK/image_files_lower.txt"; then
+    if ! grep -Fxqi -e 'efi/boot/bootx64.efi' -e 'efi/boot/bootaa64.efi' \
+            "$WORK/image_files.txt"; then
         die "$image: no EFI/BOOT/BOOTX64.EFI or BOOTAA64.EFI on the ESP"
     fi
 
     if [ -n "$root" ]; then
         scan_tree "$root"
-        while IFS= read -r rel; do
-            if ! grep -Fxq -e "$rel" "$WORK/image_files.txt"; then
-                lower=$(printf '%s' "$rel" | tr '[:upper:]' '[:lower:]')
-                rel2=$(awk -v t="$lower" 'tolower($0) == t {print; exit}' \
-                       "$WORK/image_files.txt")
-                if [ -n "$rel2" ]; then
-                    die "$rel: stored as $rel2 in the image"
-                fi
-                die "$rel: missing from the image"
-            fi
-        done < "$WORK/files.txt"
-        while IFS= read -r rel; do
-            grep -Fxq -e "$rel" "$WORK/image_files.txt" && continue
-            [ "$(printf '%s' "$rel" | tr '[:upper:]' '[:lower:]')" = \
-              "$(printf '%s' "$MANIFEST_NAME" | tr '[:upper:]' '[:lower:]')" ] && continue
-            echo "warning: $rel: in the image but not in the tree" >&2
-        done < "$WORK/image_files.txt"
+        comm -23 "$WORK/files.txt" "$WORK/image_files.txt" > "$WORK/absent.txt"
+        if [ -s "$WORK/absent.txt" ]; then
+            rel=$(head -n 1 "$WORK/absent.txt")
+            stored=$(awk 'FILENAME == ARGV[1] { if (FNR == 1) want = tolower($0); next }
+                tolower($0) == want { print; exit }' \
+                "$WORK/absent.txt" "$WORK/image_files.txt")
+            [ -z "$stored" ] || die "$rel: stored as $stored in the image"
+            die "$rel: missing from the image"
+        fi
+        comm -13 "$WORK/files.txt" "$WORK/image_files.txt" \
+            | awk -v manifest="$MANIFEST_NAME" -v image="$image" '
+                tolower($0) == tolower(manifest) { next }
+                ++n <= 3 { some = some (n > 1 ? ", " : "") $0 }
+                END {
+                    if (n) print image ": " n " files are not from the tree" \
+                        " (written by the system or its users): " some \
+                        (n > 3 ? ", ..." : "")
+                }'
     fi
     echo "$image: layout OK"
 }
 
-fresh_image() {
-    local root=$1 image=$2 tmp target part total blocks used slack \
-          free_clusters min_part tops top
-    needed_clusters $((SPC * SECTOR))
-    used=$USED_CLUSTERS
-    slack=$((used / 100 + 64))
-    free_clusters=$(( (FREE_MB * 1048576 + SPC * SECTOR - 1) / (SPC * SECTOR) ))
-    part=$(partition_sectors $((used + slack + free_clusters)) "$SPC")
+# plan_partition SPC -- sets PLAN_PART, the sectors of the partition that the
+# scanned tree gets with --free-mb or --size-mb
+plan_partition() {
+    local spc=$1 cb used free_clusters min_part
+    cb=$((spc * SECTOR))
+    needed_clusters "$cb"
+    used=$((USED_CLUSTERS + USED_CLUSTERS / 100 + 64))
+    free_clusters=$(( (FREE_MB * 1048576 + cb - 1) / cb ))
+    PLAN_PART=$(partition_sectors $((used + free_clusters)) "$spc")
     if [ "$SIZE_MB" -gt 0 ]; then
-        min_part=$(partition_sectors $((used + slack)) "$SPC")
+        min_part=$(partition_sectors "$used" "$spc")
         if [ $((SIZE_MB * 2048)) -lt "$min_part" ]; then
             die "--size-mb $SIZE_MB is too small: the tree needs about $(( (min_part + 2047) / 2048 )) MiB"
         fi
-        part=$(align_up $((SIZE_MB * 2048)) "$ALIGN_SECTORS")
+        PLAN_PART=$(align_up $((SIZE_MB * 2048)) "$ALIGN_SECTORS")
     fi
-    total=$((PART_START + part + ALIGN_SECTORS))
+}
 
-    case $image in
-        */*) mkdir -p "$(dirname "$image")" ;;
-    esac
-    tmp="$image.tmp"
-    rm -f "$tmp"
-    dd if=/dev/zero of="$tmp" bs=$SECTOR seek="$total" count=0 2>/dev/null
+# create_volume FILE PART SPC [SGDISK-OPTION ...] -- a sparse disk file with an
+# empty FAT32 partition of PART sectors. Sets what partition_info and fat_info do.
+create_volume() {
+    local file=$1 part=$2 spc=$3 blocks
+    shift 3
+    rm -f "$file"
+    dd if=/dev/zero of="$file" bs=$SECTOR \
+        seek=$((PART_START + part + ALIGN_SECTORS)) count=0 2>/dev/null
     sgdisk --clear \
         --new=1:$PART_START:$((PART_START + part - 1)) \
-        --typecode=1:EF00 --change-name=1:"$PART_NAME" "$tmp" >/dev/null
-    check_gpt "$tmp"
-    partition_info "$tmp"
+        --typecode=1:EF00 --change-name=1:"$PART_NAME" "$@" "$file" >/dev/null
+    check_gpt "$file"
+    partition_info "$file"
     [ "$P_START" -eq "$PART_START" ] || \
-        die "$image: sgdisk put the ESP at sector $P_START, not $PART_START"
+        die "$file: sgdisk put the ESP at sector $P_START, not $PART_START"
 
-    target="$tmp@@$((PART_START * SECTOR))"
     # mkfs.fat counts BLOCKS in 1 KiB units including the reserved sectors,
     # and rounds the volume size up to a whole track (63 sectors here), so
     # ask for a little less than the partition and check the result below.
     blocks=$(( (part - 126 + RESERVED_SECTORS) / 2 ))
-    if ! mkfs.fat -F 32 -S $SECTOR -s "$SPC" -f 2 -R $RESERVED_SECTORS \
+    if ! mkfs.fat -F 32 -S $SECTOR -s "$spc" -f $NUM_FATS -R $RESERVED_SECTORS \
             -h $PART_START -g 255/63 --offset=$PART_START \
-            -n "$LABEL" "$tmp" "$blocks" > "$WORK/mkfs.out" 2>&1; then
+            -n "$LABEL" "$file" "$blocks" > "$WORK/mkfs.out" 2>&1; then
         die "mkfs.fat failed: $(cat "$WORK/mkfs.out")"
     fi
-    fat_info "$target"
-    [ "$FAT_TYPE" = FAT32 ] || die "$image: mkfs.fat did not create a FAT32 volume"
+    fat_info "$file@@$P_OFFSET"
+    [ "$FAT_TYPE" = FAT32 ] || die "$file: mkfs.fat did not create a FAT32 volume"
     if [ -z "$FAT_BIG" ] || [ "$FAT_BIG" -gt "$part" ]; then
-        die "$image: mkfs.fat made a $FAT_BIG-sector volume inside a $part-sector partition"
+        die "$file: mkfs.fat made a $FAT_BIG-sector volume inside a $part-sector partition"
     fi
     [ "$FAT_CLUSTERS" -ge "$FAT32_MIN_CLUSTERS" ] || \
-        die "$image: FAT32 layout with only $FAT_CLUSTERS clusters (<65525)"
+        die "$file: FAT32 layout with only $FAT_CLUSTERS clusters (<65525)"
+}
+
+# copy_sectors FROM TO SKIP SEEK COUNT -- the first dd only moves the file
+# offsets, so that the next one can use large blocks at any sector. With
+# "sparse", the dd of macOS cuts TO off after the last byte it wrote.
+copy_sectors() {
+    { dd bs=$SECTOR skip="$3" seek="$4" count=0 conv=notrunc && \
+      dd bs=1048576 count=$(($5 / 2048)) conv=notrunc,sparse && \
+      dd bs=$SECTOR count=$(($5 % 2048)) conv=notrunc; } \
+        < "$1" 1<> "$2" 2> "$WORK/dd.err"
+}
+
+# resize_image IMAGE NEED -- give an existing image the size that a new one
+# would get, when the size settings changed. NEED is the bytes that the update
+# adds. Sets KEEPS_SIZE to 1 when the image cannot take the new size.
+#
+# A FAT in front of the data has to grow with the volume, so this cannot be done
+# in place. The image is written again next to the old one: a new empty volume,
+# then the old FAT and the old clusters, as they are. Clusters keep their
+# numbers, so no directory changes. The old image is replaced only after
+# fsck.fat found the same number of files and clusters in the new one.
+resize_image() {
+    local image=$1 need=$2 part=$P_SECTORS spc clusters fatlen data fat_start \
+          files used diff guid part_guid tail_bytes keep_fat keep hint users \
+          room size sector gpt_at
+    KEEPS_SIZE=0
+    [ "$IMAGE_SETTING" != "$SIZE_SETTING" ] || return 0
+    if [ "$P_START" -ne "$PART_START" ]; then
+        KEEPS_SIZE=1
+        return 0
+    fi
+    fat_info "$image@@$P_OFFSET"
+    spc=$FAT_SPC clusters=$FAT_CLUSTERS fatlen=$FAT_FATLEN
+    fat_start=$((P_START + FAT_RSV))
+    data=$((fat_start + NUM_FATS * fatlen))
+    plan_partition "$spc"
+    diff=$((PLAN_PART - part))
+    [ "$diff" -ne 0 ] || return 0
+    # An image that does not say its settings: a small difference only means
+    # that the tree has changed since.
+    if [ -z "$IMAGE_SETTING" ] && [ "${diff#-}" -lt $((64 * 2048)) ]; then
+        return 0
+    fi
+
+    if command -v lsof >/dev/null 2>&1; then
+        users=$(lsof -- "$image" 2>/dev/null | awk 'NR > 1 {print $1 " " $2}' | sort -u | tr '\n' ' ') || true
+        [ -z "$users" ] || die "$image: cannot change the size while a program uses the image: $users"
+    fi
+    dd if="$image" of="$WORK/old_boot.bin" bs=$SECTOR skip="$P_START" count=1 2>/dev/null
+    if [ "$(uint_at "$WORK/old_boot.bin" 11 2)" != "$SECTOR" ] || \
+       [ "$(uint_at "$WORK/old_boot.bin" 16 1)" != "$NUM_FATS" ] || \
+       [ "$(uint_at "$WORK/old_boot.bin" 44 4)" != 2 ]; then
+        echo "$image: keeps its size: its FAT32 layout is not one of this script" >&2
+        KEEPS_SIZE=1
+        return 0
+    fi
+    fsck_partition "$image" || \
+        die "$image: fsck.fat found errors, so its size is not changed: $FSCK_OUT"
+    files=$FSCK_FILES used=$FSCK_USED
+    [ "$FSCK_TOTAL" -eq "$clusters" ] || \
+        die "$image: fsck.fat counts $FSCK_TOTAL clusters, minfo $clusters"
+
+    guid=$(sgdisk -p "$image" | sed -n 's/^Disk identifier (GUID): //p')
+    part_guid=$(sgdisk -i 1 "$image" | sed -n 's/^Partition unique GUID: //p')
+    [ -n "$guid" ] && [ -n "$part_guid" ] || die "$image: cannot read the GUIDs of the GPT"
+    NEW_IMAGE="$image.resize.$$"
+    create_volume "$NEW_IMAGE" "$PLAN_PART" "$spc" \
+        --disk-guid="$guid" --partition-guid=1:"$part_guid"
+
+    keep=$clusters keep_fat=$fatlen
+    if [ "$FAT_CLUSTERS" -lt "$clusters" ]; then
+        keep=$FAT_CLUSTERS
+        tail_bytes=$({ dd bs=4 skip=$((fat_start * SECTOR / 4 + keep + 2)) count=0 2>/dev/null
+            head -c $(( (clusters - keep) * 4 )); } < "$image" \
+            | tr -d '\0' | head -c 1 | wc -c) || true
+        if [ "$tail_bytes" -ne 0 ] || \
+           [ $(( (keep - used) * spc * SECTOR )) -lt "$need" ]; then
+            echo "$image: keeps its $((part / 2048)) MiB: files are stored in the part that $((PLAN_PART / 2048)) MiB would cut off" >&2
+            rm -f "$NEW_IMAGE"
+            NEW_IMAGE=''
+            KEEPS_SIZE=1
+            return 0
+        fi
+    fi
+    [ "$FAT_FATLEN" -ge "$keep_fat" ] || keep_fat=$FAT_FATLEN
+
+    room=$(df -Pk "$(dirname "$image")" | awk 'NR == 2 {print $4}')
+    size=$(du -k "$image" | awk '{print $1}')
+    [ "$room" -gt $((size + 262144)) ] || \
+        die "$image: changing the size needs $((size / 1024)) MiB on the disk for a moment, and $((room / 1024)) MiB are free"
+    echo "$image: changing the size from $((part / 2048)) to $((PLAN_PART / 2048)) MiB; its files stay"
+
+    gpt_at=$((PART_START + PLAN_PART + ALIGN_SECTORS - 33))
+    dd if="$NEW_IMAGE" of="$WORK/backup_gpt.bin" bs=$SECTOR skip=$gpt_at 2>/dev/null
+    dd if="$image" of="$NEW_IMAGE" bs=1 count=$BIOS_STAGE1_BYTES conv=notrunc 2>/dev/null
+    copy_sectors "$image" "$NEW_IMAGE" $BIOS_STAGE2_LBA $BIOS_STAGE2_LBA \
+        $((PART_START - BIOS_STAGE2_LBA)) && \
+    copy_sectors "$image" "$NEW_IMAGE" "$fat_start" \
+        $((PART_START + FAT_RSV)) "$keep_fat" && \
+    copy_sectors "$image" "$NEW_IMAGE" "$fat_start" \
+        $((PART_START + FAT_RSV + FAT_FATLEN)) "$keep_fat" && \
+    copy_sectors "$image" "$NEW_IMAGE" "$data" \
+        $((PART_START + FAT_RSV + NUM_FATS * FAT_FATLEN)) $((keep * spc)) && \
+    dd if="$WORK/backup_gpt.bin" of="$NEW_IMAGE" bs=$SECTOR seek=$gpt_at \
+        conv=notrunc 2> "$WORK/dd.err" || \
+        die "$image: copying to the new size failed, the image is unchanged: $(cat "$WORK/dd.err")"
+    # volume serial number and label, in both boot sectors
+    for sector in 0 "$(uint_at "$WORK/old_boot.bin" 50 2)"; do
+        dd if="$WORK/old_boot.bin" of="$NEW_IMAGE" bs=1 skip=67 count=15 \
+            seek=$(( (PART_START + sector) * SECTOR + 67 )) conv=notrunc 2>/dev/null
+    done
+    # free clusters and where to look for the next one
+    dd if="$image" of="$WORK/old_info.bin" bs=$SECTOR count=1 \
+        skip=$((P_START + $(uint_at "$WORK/old_boot.bin" 48 2))) 2>/dev/null
+    hint=$(uint_at "$WORK/old_info.bin" 492 4)
+    [ "$hint" -lt $((FAT_CLUSTERS + 2)) ] || hint=2
+    put_uint "$NEW_IMAGE" $(( (PART_START + 1) * SECTOR + 488 )) 4 $((FAT_CLUSTERS - used))
+    put_uint "$NEW_IMAGE" $(( (PART_START + 1) * SECTOR + 492 )) 4 "$hint"
+
+    check_gpt "$NEW_IMAGE"
+    fsck_partition "$NEW_IMAGE" || \
+        die "$image: the copy with the new size has errors, the image is unchanged: $FSCK_OUT"
+    if [ "$FSCK_FILES" -ne "$files" ] || [ "$FSCK_USED" -ne "$used" ]; then
+        die "$image: the copy with the new size has $FSCK_FILES files in $FSCK_USED clusters instead of $files in $used, the image is unchanged"
+    fi
+    mv -f "$NEW_IMAGE" "$image"
+    NEW_IMAGE=''
+    partition_info "$image"
+}
+
+fresh_image() {
+    local root=$1 image=$2 tmp target total tops top
+    plan_partition "$SPC"
+    total=$((PART_START + PLAN_PART + ALIGN_SECTORS))
+    case $image in
+        */*) mkdir -p "$(dirname "$image")" ;;
+    esac
+    tmp="$image.tmp"
+    NEW_IMAGE=$tmp
+    create_volume "$tmp" "$PLAN_PART" "$SPC"
+    target="$tmp@@$P_OFFSET"
 
     tops=$(cat "$WORK/dirs.txt" "$WORK/files.txt" | awk -F/ '{print $1}' | LC_ALL=C sort -u)
     if [ -n "$tops" ]; then
@@ -666,6 +856,7 @@ EOF
         write_bios_boot "$tmp" "$BIOS1" "$BIOS2" "$BIOS3"
     fi
     mv "$tmp" "$image"
+    NEW_IMAGE=''
     printf '%s: GPT + FAT32 ESP, %s MiB (%s files, %s MiB of data, %s KiB clusters)\n' \
         "$image" "$((total * SECTOR / 1048576))" "$(count_lines "$WORK/files.txt")" \
         "$((DATA_CLUSTERS * SPC * SECTOR / 1048576))" "$((SPC * SECTOR / 1024))"
@@ -675,7 +866,7 @@ EOF
 update_image() {
     local root=$1 image=$2 target manifest_valid=0 manifest_changed=1 \
           changed_bytes released_bytes need_bytes free_bytes missing_n \
-          src dst top rel stored
+          top dir last rel
     make_digests "$root"
     build_manifest "$WORK/new_manifest"
     partition_info "$image"
@@ -751,28 +942,35 @@ update_image() {
     changed_bytes=$(awk -F'\t' '
         NR == FNR { ch[$1] = 1; next }
         { if ($3 in ch) s += $2 }
-        END { print s + 0 }' "$WORK/changed.txt" "$WORK/digests.tsv")
+        END { printf "%.0f\n", s }' "$WORK/changed.txt" "$WORK/digests.tsv")
     if [ "$manifest_valid" -eq 1 ]; then
         released_bytes=$(awk -F'\t' '
             NR == FNR { del[$1] = 1; next }
             { if ($3 in del) s += $2 }
-            END { print s + 0 }' "$WORK/delete.txt" "$WORK/manifest_digests.tsv")
+            END { printf "%.0f\n", s }' "$WORK/delete.txt" "$WORK/manifest_digests.tsv")
     else
         released_bytes=$(awk -F'\t' '
             NR == FNR { del[$1] = 1; next }
             { if ($3 in del) s += $2 }
-            END { print s + 0 }' "$WORK/delete.txt" "$WORK/digests.tsv")
+            END { printf "%.0f\n", s }' "$WORK/delete.txt" "$WORK/digests.tsv")
     fi
     missing_n=$(count_lines "$WORK/missing_dirs.txt")
     need_bytes=$((changed_bytes + missing_n * SPC * SECTOR))
     if [ "$manifest_changed" -eq 1 ]; then
         need_bytes=$((need_bytes + $(file_size "$WORK/new_manifest")))
     fi
+    resize_image "$image" $((need_bytes - released_bytes))
+    if [ "$KEEPS_SIZE" -eq 1 ]; then
+        SIZE_SETTING=$IMAGE_SETTING
+        build_manifest "$WORK/new_manifest"
+        manifest_changed=1
+        cmp -s "$WORK/old_manifest" "$WORK/new_manifest" && manifest_changed=0
+    fi
     free_bytes=$(mdir -i "$target" ::/ </dev/null 2>/dev/null \
         | grep 'bytes free' | tail -n 1 | sed 's/[^0-9]//g')
     case $free_bytes in ''|*[!0-9]*) free_bytes=0 ;; esac
     if [ "$need_bytes" -gt $((free_bytes + released_bytes)) ]; then
-        die "the existing image has not enough free space for this update: need about $(( (need_bytes - free_bytes - released_bytes) / 1048576 )) MiB more (free $((free_bytes / 1048576 )) MiB, $((released_bytes / 1048576)) MiB would be freed by the update). Rebuild with --rebuild or free space on the image."
+        die "the existing image has not enough free space for this update: need about $(( (need_bytes - free_bytes - released_bytes) / 1048576 )) MiB more (free $((free_bytes / 1048576 )) MiB, $((released_bytes / 1048576)) MiB would be freed by the update). Raise --free-mb (IMAGE_FREE_MB) or delete files in the image."
     fi
 
     if [ -s "$WORK/delete.txt" ]; then
@@ -782,28 +980,39 @@ update_image() {
     fi
     if [ -s "$WORK/stale_dirs.txt" ]; then
         awk -F/ '{print NF, $0}' "$WORK/stale_dirs.txt" \
-            | LC_ALL=C sort -rn | cut -d' ' -f2- > "$WORK/stale_dirs_rev.txt"
-        while IFS= read -r rel; do
-            mrd -i "$target" "::/$rel" </dev/null >/dev/null 2>&1 || true
-        done < "$WORK/stale_dirs_rev.txt"
+            | LC_ALL=C sort -rn | cut -d' ' -f2- | sed 's|^|::/|' \
+            | tr '\n' '\0' | xargs -0 -n 100 mrd -i "$target" \
+            >/dev/null 2>&1 || true
     fi
     if [ -s "$WORK/missing_dirs.txt" ]; then
         awk -F/ '{print NF, $0}' "$WORK/missing_dirs.txt" \
-            | LC_ALL=C sort -n | cut -d' ' -f2- > "$WORK/missing_sorted.txt"
-        while IFS= read -r rel; do
-            mmd -i "$target" "::/$rel" </dev/null >/dev/null 2>&1 || \
-                die "mmd failed for ::/$rel in $image (is a stale file in the way? remove it or use --rebuild)"
-        done < "$WORK/missing_sorted.txt"
+            | LC_ALL=C sort -n | cut -d' ' -f2- | sed 's|^|::/|' \
+            | tr '\n' '\0' | xargs -0 -n 100 mmd -i "$target" \
+            > "$WORK/mmd.out" 2>&1 || \
+            die "mmd failed in $image (is a stale file in the way? remove it or use --rebuild): $(head -n 3 "$WORK/mmd.out")"
     fi
 
     if [ -s "$WORK/changed.txt" ]; then
-        mkdir -p "$WORK/delta"
-        while IFS= read -r rel; do
-            src=$(resolve_link "$root/$rel")
-            dst="$WORK/delta/$rel"
-            mkdir -p "$(dirname "$dst")"
-            ln "$src" "$dst" 2>/dev/null || cp -L "$root/$rel" "$dst"
-        done < "$WORK/changed.txt"
+        # A tree of links to the changed files, one ln for each directory.
+        awk '{
+                dir = $0
+                if (!sub(/\/[^\/]*$/, "", dir)) dir = "."
+                print dir "\t" $0
+            }' "$WORK/changed.txt" | LC_ALL=C sort > "$WORK/delta.tsv"
+        cut -f1 "$WORK/delta.tsv" | uniq | sed "s|^|$WORK/delta/|" \
+            | tr '\n' '\0' | xargs -0 mkdir -p
+        local -a batch=()
+        last=''
+        while IFS=$TAB read -r dir rel; do
+            if [ "${#batch[@]}" -gt 0 ] && \
+               { [ "$dir" != "$last" ] || [ "${#batch[@]}" -ge 500 ]; }; then
+                ln -s "${batch[@]}" "$WORK/delta/$last/"
+                batch=()
+            fi
+            last=$dir
+            batch+=("$root/$rel")
+        done < "$WORK/delta.tsv"
+        ln -s "${batch[@]}" "$WORK/delta/$last/"
         local -a top_args=()
         while IFS= read -r top; do
             top_args+=("./$top")
@@ -889,6 +1098,8 @@ case $CMD in
             BIOS2=$(abs_path "$BIOS2")
             BIOS3=$(abs_path "$BIOS3")
         fi
+        SIZE_SETTING="$FREE_MB$TAB$SIZE_MB"
+        IMAGE_SETTING=''
         scan_tree "$ROOT_ARG"
         if [ -f "$IMAGE_ARG" ] && [ "$REBUILD" -eq 0 ]; then
             update_image "$ROOT_ARG" "$IMAGE_ARG"

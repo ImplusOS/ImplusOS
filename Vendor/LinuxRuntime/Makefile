@@ -26,10 +26,14 @@ SEED      := $(SELF_DIR)/packages.seed.txt
 
 STAGE_DIR ?= $(REPO_ROOT)/Build/x86_64/LinuxRuntime/stage
 
-.PHONY: all resolve fetch stage gtkdata xorgdata fastfetchdata xtermdata x11data alsadata desktopdata winedata certdata mozcdata storagedata locale verify clean help
+STAGE_STEPS := stage gtkdata xorgdata fastfetchdata xtermdata x11data alsadata \
+	desktopdata winedata certdata mozcdata storagedata locale
+STAGE_KEY := CACHE_DIR='$(CACHE_DIR)' STAGE_DIR='$(STAGE_DIR)' ./stage-key.sh
+
+.PHONY: all resolve fetch runtime stage gtkdata xorgdata fastfetchdata xtermdata x11data alsadata desktopdata winedata certdata mozcdata storagedata locale verify clean help
 
 help:
-	@echo "targets: resolve | fetch | stage STAGE_DIR=<d> | gtkdata STAGE_DIR=<d> | xorgdata STAGE_DIR=<d> | fastfetchdata STAGE_DIR=<d> | xtermdata STAGE_DIR=<d> | x11data STAGE_DIR=<d> | alsadata STAGE_DIR=<d> | desktopdata STAGE_DIR=<d> | winedata STAGE_DIR=<d> | mozcdata STAGE_DIR=<d> | storagedata STAGE_DIR=<d> | locale STAGE_DIR=<d> | verify | clean"
+	@echo "targets: resolve | fetch | runtime STAGE_DIR=<d> (all steps below, if needed) | stage STAGE_DIR=<d> | gtkdata STAGE_DIR=<d> | xorgdata STAGE_DIR=<d> | fastfetchdata STAGE_DIR=<d> | xtermdata STAGE_DIR=<d> | x11data STAGE_DIR=<d> | alsadata STAGE_DIR=<d> | desktopdata STAGE_DIR=<d> | winedata STAGE_DIR=<d> | mozcdata STAGE_DIR=<d> | storagedata STAGE_DIR=<d> | locale STAGE_DIR=<d> | verify | clean"
 	@echo "vars:    DEBIAN_SUITE=$(DEBIAN_SUITE) DEBIAN_SNAPSHOT=$(DEBIAN_SNAPSHOT)"
 	@echo "         FOREIGN_BINS=$(FOREIGN_BINS)"
 
@@ -44,6 +48,17 @@ resolve:
 
 fetch: $(LOCKFILE)
 	CACHE_DIR='$(CACHE_DIR)' LOCKFILE='$(LOCKFILE)' ./fetch.sh
+
+ifneq ($(filter runtime,$(MAKECMDGOALS)),)
+STAGE_CURRENT := $(shell [ "$$(cat '$(STAGE_DIR)/.stage-key' 2>/dev/null)" = "$$($(STAGE_KEY))" ] && echo yes)
+endif
+
+runtime: $(if $(STAGE_CURRENT),,$(STAGE_STEPS))
+ifeq ($(STAGE_CURRENT),yes)
+	@echo "[stage] up to date: $(STAGE_DIR)"
+else
+	@key="$$($(STAGE_KEY))" && echo "$$key" > '$(STAGE_DIR)/.stage-key'
+endif
 
 stage: fetch
 	CACHE_DIR='$(CACHE_DIR)' WORK_DIR='$(WORK_DIR)' \

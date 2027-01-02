@@ -125,7 +125,7 @@ compiled it.
 - The serial log is on QEMU's standard output and in `/Kernel.log` on the image.
 - To find a kernel panic address, subtract the printed `kernel base`, add
   `0xFFFFFFFF80000000`, and look it up in
-  `Build/$ARCH/Kernel/Kernel_Main.ELF.sym`.
+  `Build/$ARCH/Kernel/Kernel.elf.sym`.
 - If a Linux program fails on arm64, run it with `XL_NOJIT=1`. If that helps,
   the fault is in the translator.
 - `AUTOSTART=<path>` at image build time starts a program at boot, which is
